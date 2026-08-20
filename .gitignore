@@ -19,6 +19,26 @@ src/extra/python/scripts/archived/
 *.sh.*
 src/atmos_param/socrates/src/trunk*
 
+# Wuzhen runtime-only content. Keep personal run directories out of Git while
+# allowing only the upstream run_isca entrypoints if they are restored later.
+/exp/run_isca/*
+!/exp/run_isca/README.md
+!/exp/run_isca/isca
+!/exp/run_isca/input/
+/exp/run_isca/input/*
+!/exp/run_isca/input/diag_table
+!/exp/run_isca/input/input.nml
+/exp_old/
+/src_old/
+/core.*
+out/
+log_hist/
+backup_*/
+*.codex_backup_*
+*.bak_*
+*.log
+slurm-*
+
 # Temporary files
 *.x
 *.o
@@ -32,6 +52,8 @@ Makefile
 *.mod
 *.out
 *.err
+*.sh.e*
+*.sh.o*
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -81,8 +103,6 @@ coverage.xml
 .pytest_cache/
 test/.cache
 test/results.xml
-*.sh.e*
-*.sh.o*
 
 # Translations
 *.mo
