@@ -43,26 +43,22 @@ use   diag_manager_mod, only: register_diag_field, register_static_field, send_d
 
 use   time_manager_mod, only: time_type
 
-#ifdef COLUMN_MODEL
-use    column_grid_mod, only: get_deg_lon, get_deg_lat
-use         column_mod, only: get_surf_geopotential
-use       spec_mpp_mod, only: grid_domain
-#else          
 use     transforms_mod, only: get_deg_lat, get_deg_lon, grid_domain
-! mj know about surface topography
-use spectral_dynamics_mod,only: get_surf_geopotential
-#endif
 
 use      vert_diff_mod, only: surf_diff_type
 
 use         mpp_domains_mod, only: mpp_get_global_domain !s added to enable qflux reading
 
-
+! mj know about surface topography
+use spectral_dynamics_mod,only: get_surf_geopotential
 ! mj read SSTs
 use interpolator_mod, only: interpolate_type,interpolator_init&
      &,CONSTANT,interpolator
 !mj q-flux
 use qflux_mod, only: qflux_init,qflux,warmpool
+
+use surface_boundary_mod, only: surface_boundary_is_fixed_sst, &
+     surface_boundary_no_phase_changes, surface_boundary_apply_fixed_sst
 
 implicit none
 private
@@ -124,7 +120,7 @@ real,dimension(10) :: slandlon=0,slandlat=0,elandlon=-1,elandlat=-1
 !s End mj extra options
 
 character(len=256) :: qflux_file_name  = 'ocean_qflux'
-character(len=256) :: qflux_field_name = 'ocean_qflux' !Only used when using a non-time-varying q-flux. Otherwise code assumes field_name = file_name. 
+character(len=256) :: qflux_field_name = 'ocean_qflux' !Only used when using a non-time-varying q-flux. Otherwise code assumes field_name = file_name.
 
 character(len=256) :: ice_file_name  = 'siconc_clim_amip'
 real    :: ice_albedo_value = 0.7
@@ -209,7 +205,7 @@ logical, allocatable, dimension(:,:) ::      land_mask
   type(interpolate_type),save :: sst_interp
   type(interpolate_type),save :: qflux_interp
   type(interpolate_type),save :: ice_interp
-  type(interpolate_type),save :: flux_lhe_anom_interp  
+  type(interpolate_type),save :: flux_lhe_anom_interp
 
 real inv_cp_air
 
@@ -325,7 +321,7 @@ if (file_exist('INPUT/mixed_layer.res.nc')) then
 
    call nullify_domain()
    call read_data(trim('INPUT/mixed_layer.res'), 't_surf',   t_surf, grid_domain)
-   
+
    if (restart_file_bucket_depth) then
        call read_data(trim('INPUT/mixed_layer.res'), 'bucket_depth', bucket_depth, grid_domain)
    endif
@@ -490,8 +486,8 @@ else
     if ( id_albedo > 0 ) used = send_data ( id_albedo, albedo )
 endif
 
-! Note: do_calc_eff_heat_cap is true by default and control when the surface 
-! heat capacity is calculated (land and ocean). 
+! Note: do_calc_eff_heat_cap is true by default and control when the surface
+! heat capacity is calculated (land and ocean).
 if (do_sc_sst) then
     ! if using specified sst then do not calc the heat capacity
     if (specify_sst_over_ocean_only) then
@@ -506,6 +502,11 @@ else
         do_calc_eff_heat_cap = .false.
     end if
 endif
+
+! The new fixed-SST boundary retains this module as the implicit surface
+! coupling wrapper, but deliberately disables all prognostic heat-capacity
+! evolution.
+if (surface_boundary_is_fixed_sst()) do_calc_eff_heat_cap = .false.
 
 
 
@@ -555,8 +556,14 @@ if (do_calc_eff_heat_cap) then
     endif !end of if (trim(land_option) .ne. 'input')
 endif !end of if(.not.do_sc_sst)
 
+if (surface_boundary_is_fixed_sst()) land_sea_heat_capacity = 0.0
+
 if ( id_heat_cap > 0 ) used = send_data ( id_heat_cap, land_sea_heat_capacity )
 !s end surface heat capacity calculation
+
+if (surface_boundary_is_fixed_sst()) then
+    call surface_boundary_apply_fixed_sst(t_surf, Time=Time)
+endif
 
 module_is_initialized = .true.
 
@@ -620,7 +627,9 @@ call albedo_calc(albedo_out,Time_next)
 
 !s Add latent heat flux anomalies before any of the calculations take place
 
-if (add_latent_heat_flux_anom) then
+if (surface_boundary_no_phase_changes()) then
+    flux_q_total = 0.0
+else if (add_latent_heat_flux_anom) then
     call interpolator( flux_lhe_anom_interp, Time, flux_lhe_anom, trim(flux_lhe_anom_file_name) )
     flux_q_total = flux_q + flux_lhe_anom
 else
@@ -671,7 +680,7 @@ endif
 corrected_flux = - net_surf_sw_down - surf_lw_down + alpha_t * CP_AIR + alpha_lw - ocean_qflux
 t_surf_dependence = beta_t * CP_AIR + beta_lw
 
-if (evaporation) then
+if (evaporation .and. .not. surface_boundary_no_phase_changes()) then
   corrected_flux = corrected_flux + alpha_q * HLV
   t_surf_dependence = t_surf_dependence + beta_q * HLV
 endif
@@ -684,27 +693,27 @@ if(do_sc_sst) then !mj sst read from input file
 
      if(specify_sst_over_ocean_only) then
          where (.not.land_ice_mask) delta_t_surf = sst_new - t_surf
-         where (.not.land_ice_mask) t_surf = t_surf + delta_t_surf             
+         where (.not.land_ice_mask) t_surf = t_surf + delta_t_surf
      else
          delta_t_surf = sst_new - t_surf
          t_surf = t_surf + delta_t_surf
      endif
 end if
 
-if (do_ape_sst) then 
+if (do_ape_sst) then
     !
-    ! AquaPlanet Experiment protocol (APE) from 
+    ! AquaPlanet Experiment protocol (APE) from
     ! Williams et al 2012 tech report: "The APE Atlas"
     !
     ! use analytic form for setting SST at each timestep.
     ! see appendix equation 1 of Neale and Hoskins 2000
-    !     "A standard test for AGCMs including their 
+    !     "A standard test for AGCMs including their
     !      physical parametrizations: I: the proposal"
     ! using a constant longitude.
-    do j=js,je   
-        if ( (rad_lat_2d(1,j) .gt. -PI/3.) .and. (rad_lat_2d(1,j) .lt. PI/3.) ) then 
+    do j=js,je
+        if ( (rad_lat_2d(1,j) .gt. -PI/3.) .and. (rad_lat_2d(1,j) .lt. PI/3.) ) then
             ! between 60N-60S
-            sst_new(:,j) = KELVIN+( 27.0*( 1. - (sin( 3./2. * rad_lat_2d(:,j) )**2 ) ))  
+            sst_new(:,j) = KELVIN+( 27.0*( 1. - (sin( 3./2. * rad_lat_2d(:,j) )**2 ) ))
             !write(6,*) 'SST profile', rad_lat_2d(1,j)*180/PI, ' j:', j, ' sst:', sst_new(1,j)
         else
             ! from 60N/S to pole
@@ -714,6 +723,10 @@ if (do_ape_sst) then
     enddo
     delta_t_surf = sst_new - t_surf
     t_surf = sst_new
+endif
+
+if (surface_boundary_is_fixed_sst()) then
+    call surface_boundary_apply_fixed_sst(t_surf, delta_t_surf, Time_next)
 endif
 
 
@@ -731,7 +744,7 @@ if (do_calc_eff_heat_cap) then
 
     if(do_sc_sst.and.specify_sst_over_ocean_only) then
         where (land_ice_mask) delta_t_surf = - corrected_flux  * dt / eff_heat_capacity
-        where (land_ice_mask) t_surf = t_surf + delta_t_surf             
+        where (land_ice_mask) t_surf = t_surf + delta_t_surf
     else
         delta_t_surf = - corrected_flux  * dt / eff_heat_capacity
         t_surf = t_surf + delta_t_surf
@@ -743,7 +756,9 @@ endif !s end of if(do_sc_sst).
 ! Finally calculate the increments for the lowest atmospheric layer
 !
 Tri_surf%delta_t = fn_t + en_t * delta_t_surf
-if (evaporation) Tri_surf%delta_tr(:,:,nhum) = fn_q + en_q * delta_t_surf
+if (evaporation .and. .not. surface_boundary_no_phase_changes()) then
+  Tri_surf%delta_tr(:,:,nhum) = fn_q + en_q * delta_t_surf
+endif
 
 !
 ! Note:

@@ -10,7 +10,7 @@ use fms_mod, only: write_version_number, file_exist, close_file, stdlog, error_m
                    FATAL, WARNING, read_data, field_size, uppercase, mpp_pe, check_nml_error
 
 ! cp_air needed for rrtmg and pstd_mks needed for pref calculation
-use           constants_mod, only: grav, rdgas, rvgas, cp_air, PSTD_MKS, dens_h2o 
+use           constants_mod, only: grav, rdgas, rvgas, cp_air, PSTD_MKS, dens_h2o
 
 use        time_manager_mod, only: time_type, get_time, operator( + )
 
@@ -38,13 +38,9 @@ use      dry_convection_mod, only: dry_convection_init, dry_convection
 
 use        diag_manager_mod, only: register_diag_field, send_data
 
-#ifdef COLUMN_MODEL 
-use              column_mod, only: get_num_levels, get_surf_geopotential, get_axis_id
-use            spec_mpp_mod, only: get_grid_domain, grid_domain 
-#else
-use          transforms_mod, only: get_grid_domain, grid_domain
+use          transforms_mod, only: get_grid_domain
+
 use   spectral_dynamics_mod, only: get_axis_id, get_num_levels, get_surf_geopotential
-#endif 
 
 use        surface_flux_mod, only: surface_flux, gp_surface_flux
 
@@ -56,11 +52,19 @@ use    press_and_geopot_mod, only: pressure_variables
 
 use         mpp_domains_mod, only: mpp_get_global_domain ! needed for reading in land
 
+use          transforms_mod, only: grid_domain
+
 use tracer_manager_mod, only: get_number_tracers, query_method
 
 use  field_manager_mod, only: MODEL_ATMOS
 
 use rayleigh_bottom_drag_mod, only: rayleigh_bottom_drag_init, compute_rayleigh_bottom_drag
+
+use surface_boundary_mod, only: surface_boundary_init, surface_boundary_end, &
+     surface_boundary_is_fixed_sst, surface_boundary_is_gp,                 &
+     surface_boundary_no_phase_changes, surface_boundary_apply_fixed_sst,   &
+     surface_boundary_radiative_temperature, surface_boundary_apply_gp_heat, &
+     surface_boundary_apply_gp_sw_heat
 
 #ifdef RRTM_NO_COMPILE
     ! RRTM_NO_COMPILE not included
@@ -79,6 +83,7 @@ use rayleigh_bottom_drag_mod, only: rayleigh_bottom_drag_init, compute_rayleigh_
 #else
 use socrates_interface_mod
 use soc_constants_mod
+use socrates_config_mod, only: input_planet_emissivity
 #endif
 
 implicit none
@@ -98,7 +103,6 @@ public :: idealized_moist_phys_init , idealized_moist_phys , idealized_moist_phy
 
 logical :: module_is_initialized =.false.
 logical :: turb = .false.
-logical :: do_lcl_diffusivity_depth = .false. 
 logical :: do_virtual = .false. ! whether virtual temp used in gcm_vert_diff
 
 ! Convection scheme options
@@ -127,6 +131,10 @@ logical :: do_socrates_radiation = .false.
 ! MiMA uses damping
 logical :: do_damping = .false.
 
+! Ruizhi add to force unphysical pressure (I'm angry!)
+logical :: do_adjustment_pres = .false.
+integer :: k
+logical :: do_miniseconds = .false.
 
 logical :: mixed_layer_bc = .false.
 logical :: gp_surface = .false. ! Use Schneider & Liu 2009's prescription of lower-boundary heat flux
@@ -163,7 +171,7 @@ namelist / idealized_moist_phys_nml / turb, lwet_convection, do_bm, do_ras, roug
                                       gp_surface, convection_scheme,                 &
                                       bucket, init_bucket_depth, init_bucket_depth_land, &
                                       max_bucket_depth_land, robert_bucket, raw_bucket, &
-                                      do_socrates_radiation, do_lcl_diffusivity_depth
+                                      do_socrates_radiation, do_adjustment_pres, do_miniseconds
 
 
 integer, parameter :: num_time_levels = 2 ! Add bucket - number of time levels added to allow timestepping in this module
@@ -173,6 +181,7 @@ real, allocatable, dimension(:,:    ) :: dt_bucket, filt
 real, allocatable, dimension(:,:)   ::                                        &
      z_surf,               &   ! surface height
      t_surf,               &   ! surface temperature
+     t_surf_rad,           &   ! surface radiative temperature passed to SOCRATES
      q_surf,               &   ! surface moisture
      u_surf,               &   ! surface U wind
      v_surf,               &   ! surface V wind
@@ -221,7 +230,7 @@ real, allocatable, dimension(:,:)   ::                                        &
 real, allocatable, dimension(:,:,:) ::                                        &
      diff_m,               &   ! momentum diffusion coeff.
      diff_t,               &   ! temperature diffusion coeff.
-     tdtlw,                &   ! place holder. appears in calling arguments of 
+     tdtlw,                &   ! place holder. appears in calling arguments of
                                ! vert_turb_driver but not used unless do_edt=.true.
      diss_heat,            &   ! heat dissipated by vertical diffusion
      diss_heat_ray,        &   ! heat dissipated by rayleigh bottom drag (used when gp_surface=.True.)
@@ -239,7 +248,7 @@ logical, allocatable, dimension(:,:) ::                                       &
      avail,                &   ! generate surf. flux (all true)
      land,                 &   ! land points (all false)
      coldT,                &   ! should precipitation be snow at this point
-     convect                   ! place holder. appears in calling arguments of 
+     convect                   ! place holder. appears in calling arguments of
                                ! vert_turb_driver but not used unless do_entrain=.true.
 
 real, allocatable, dimension(:,:) ::                                          &
@@ -288,7 +297,7 @@ integer ::           &
      id_diss_heat_ray,&  ! Heat dissipated by rayleigh bottom drag if gp_surface=.True.
      id_z_tg,        &   ! Relative humidity
      id_cape,        &
-     id_cin,         &      
+     id_cin,         &
      id_flux_u,      & ! surface flux of zonal mom.
      id_flux_v,      & ! surface flux of meridional mom.
      id_temp_2m,     & ! used for 10m winds and 2m temp
@@ -296,7 +305,9 @@ integer ::           &
      id_v_10m,       & ! used for 10m winds and 2m temp
      id_q_2m,        & ! used for 2m specific humidity
      id_rh_2m,       & ! used for 2m relative humidity
-     id_diss_heat    ! used for dissipation heat
+     id_diss_heat,   & ! used for dissipation heat
+     id_dtaudu_atm,  & ! used for wind stress
+     id_dtaudv_atm     ! used for wind stress
 
 integer, allocatable, dimension(:,:) :: convflag ! indicates which qe convection subroutines are used
 real,    allocatable, dimension(:,:) :: rad_lat, rad_lon
@@ -387,7 +398,6 @@ if(two_stream_gray .and. (do_cloud_simple .or. do_cloud_spookie)) &
 if(do_rrtm_radiation .and. (do_cloud_simple .or. do_cloud_spookie)) &
    call error_mesg('idealized_moist_phys','RRTM is not configured to run with the cloud scheme at present.',FATAL)
 
-
 if(uppercase(trim(convection_scheme)) == 'NONE') then
   r_conv_scheme = NO_CONV
   lwet_convection = .false.
@@ -451,16 +461,15 @@ if(lwet_convection .and. do_ras) &
 if(do_bm .and. do_ras) &
   call error_mesg('idealized_moist_phys','do_bm and do_ras cannot both be .true.',FATAL)
 
-if(do_lcl_diffusivity_depth .and. (.not. (lwet_convection .or. do_ras .or. do_bm))) & 
-  call error_mesg('idealized_moist_phys','do_lcl_diffusivity_depth cannot be .true. if moist convection is not enabled',FATAL)
-
-
-
 nsphum = nhum
 Time_step = Time_step_in
 call get_time(Time_step, seconds, days)
 dt_integer   = 86400*days + seconds
-dt_real      = float(dt_integer)
+if (do_miniseconds) then
+  dt_real      = float(dt_integer)/1000
+else
+  dt_real      = float(dt_integer)
+endif
 
 call get_grid_domain(is, ie, js, je)
 call get_num_levels(num_levels)
@@ -469,12 +478,13 @@ allocate(rad_lat     (is:ie, js:je)); rad_lat = rad_lat_2d
 allocate(rad_lon     (is:ie, js:je)); rad_lon = rad_lon_2d
 allocate(dt_bucket   (is:ie, js:je)); dt_bucket = 0.0
 allocate(filt        (is:ie, js:je)); filt = 0.0
-allocate(bucket_depth (is:ie, js:je, num_time_levels)); bucket_depth = init_bucket_depth 
+allocate(bucket_depth (is:ie, js:je, num_time_levels)); bucket_depth = init_bucket_depth
 allocate(depth_change_lh(is:ie, js:je))
 allocate(depth_change_cond(is:ie, js:je))
 allocate(depth_change_conv(is:ie, js:je))
 allocate(z_surf      (is:ie, js:je))
 allocate(t_surf      (is:ie, js:je))
+allocate(t_surf_rad  (is:ie, js:je)); t_surf_rad = 0.0
 allocate(q_surf      (is:ie, js:je)); q_surf = 0.0
 allocate(u_surf      (is:ie, js:je)); u_surf = 0.0
 allocate(v_surf      (is:ie, js:je)); v_surf = 0.0
@@ -535,8 +545,8 @@ allocate(cond_dt_tg  (is:ie, js:je, num_levels))
 allocate(cond_dt_qg  (is:ie, js:je, num_levels))
 
 allocate(coldT        (is:ie, js:je)); coldT = .false.
-allocate(klzbs        (is:ie, js:je)); klzbs = 0
-allocate(klcls        (is:ie, js:je)); klcls = 0
+allocate(klzbs        (is:ie, js:je))
+allocate(klcls        (is:ie, js:je))
 allocate(cape         (is:ie, js:je))
 allocate(cin          (is:ie, js:je))
 allocate(invtau_q_relaxation  (is:ie, js:je))
@@ -547,8 +557,6 @@ allocate(precip       (is:ie, js:je)); precip = 0.0
 allocate(convective_rain (is:ie, js:je)); convective_rain = 0.0
 allocate(convflag     (is:ie, js:je))
 allocate(convect      (is:ie, js:je)); convect = .false.
-
-
 
 allocate(t_ref (is:ie, js:je, num_levels)); t_ref = 0.0
 allocate(q_ref (is:ie, js:je, num_levels)); q_ref = 0.0
@@ -615,6 +623,45 @@ where(land)
 end where
 endif
 
+call surface_boundary_init(rad_lonb_2d, rad_latb_2d, get_axis_id(), Time)
+
+if (surface_boundary_no_phase_changes()) then
+  if (.not. do_socrates_radiation) then
+    call error_mesg('idealized_moist_phys', &
+         'new surface boundary modes require do_socrates_radiation=.true.', FATAL)
+  endif
+  if (two_stream_gray .or. do_rrtm_radiation) then
+    call error_mesg('idealized_moist_phys', &
+         'new surface boundary modes cannot be combined with gray or RRTM radiation', FATAL)
+  endif
+  if (do_cloud_simple .or. do_cloud_spookie) then
+    call error_mesg('idealized_moist_phys', &
+         'new surface boundary modes disable clouds and phase changes', FATAL)
+  endif
+  if (bucket) then
+    call error_mesg('idealized_moist_phys', &
+         'new surface boundary modes require bucket=.false.', FATAL)
+  endif
+  if (r_conv_scheme /= DRY_CONV .and. r_conv_scheme /= NO_CONV) then
+    call error_mesg('idealized_moist_phys', &
+         'new surface boundary modes require DRY or NONE convection', FATAL)
+  endif
+endif
+
+if (surface_boundary_is_fixed_sst()) then
+  if (.not. mixed_layer_bc .or. gp_surface) then
+    call error_mesg('idealized_moist_phys', &
+         'FIXED_SST requires mixed_layer_bc=.true. and gp_surface=.false.', FATAL)
+  endif
+endif
+
+if (surface_boundary_is_gp()) then
+  if (.not. gp_surface .or. mixed_layer_bc) then
+    call error_mesg('idealized_moist_phys', &
+         'new GP_SURFACE requires gp_surface=.true. and mixed_layer_bc=.false.', FATAL)
+  endif
+endif
+
 if (gp_surface) then
 call rayleigh_bottom_drag_init(get_axis_id(), Time)
 axes = get_axis_id()
@@ -627,10 +674,10 @@ endif
       if(do_damping) then
          call pressure_variables(p_half_1d,ln_p_half_1d,pref(1:num_levels),ln_p_full_1d,PSTD_MKS)
          pref(num_levels+1) = PSTD_MKS
-         call damping_driver_init(rad_lonb_2d(:,1),rad_latb_2d(1,:), pref(:), get_axis_id(), Time, & 
+         call damping_driver_init(rad_lonb_2d(:,1),rad_latb_2d(1,:), pref(:), get_axis_id(), Time, &
                                   sgsmtn)
-         !note that in the original this is pref(:,1), which is the full model pressure levels and 
-         !the surface pressure at the bottom. There is pref(:2) in this version with 81060 as 
+         !note that in the original this is pref(:,1), which is the full model pressure levels and
+         !the surface pressure at the bottom. There is pref(:2) in this version with 81060 as
          !surface pressure??
 
       endif
@@ -643,12 +690,19 @@ if(mixed_layer_bc) then
   t_surf = t_surf_init + 1.0
 
   call mixed_layer_init(is, ie, js, je, num_levels, t_surf, bucket_depth, get_axis_id(), Time, albedo, rad_lonb_2d(:,:), rad_latb_2d(:,:), land, bucket) ! t_surf is intent(inout) ! albedo distribution set here.
+  if (surface_boundary_is_fixed_sst()) call surface_boundary_apply_fixed_sst(t_surf, Time=Time)
 
 elseif(gp_surface) then
   albedo=0.0
+  t_surf = t_surf_init
   call error_mesg('idealized_moist_phys','Because gp_surface=.True., setting albedo=0.0', NOTE)
 
-  call error_mesg('idealized_moist_phys','Note that if grey radiation scheme != Schneider is used, model will seg-fault b/c gp_surface does not define a t_surf, which is required by most grey schemes.', NOTE)
+  if (surface_boundary_is_gp()) then
+    call error_mesg('idealized_moist_phys', &
+         'NetCDF GP_SURFACE uses the lowest atmospheric temperature as the SOCRATES surface temperature.', NOTE)
+  else
+    call error_mesg('idealized_moist_phys','Note that if grey radiation scheme != Schneider is used, model will seg-fault b/c gp_surface does not define a t_surf, which is required by most grey schemes.', NOTE)
+  endif
 
 endif
 
@@ -659,7 +713,7 @@ if(turb) then
    call vert_diff_init (Tri_surf, ie-is+1, je-js+1, num_levels, .true., do_virtual) ! do_conserve_energy is hard-coded in.
 end if
 
-call lscale_cond_init()
+if (.not. surface_boundary_no_phase_changes()) call lscale_cond_init()
 
 axes = get_axis_id()
 
@@ -699,9 +753,13 @@ id_v_10m = register_diag_field(mod_name, 'v_10m',                &
      axes(1:2), Time, 'Meridional wind 10m above surface', 'm/s')
 
 id_q_2m = register_diag_field(mod_name, 'sphum_2m',              &
-     axes(1:2), Time, 'Specific humidity 2m above surface', 'kg/kg') 
+     axes(1:2), Time, 'Specific humidity 2m above surface', 'kg/kg')
 id_rh_2m = register_diag_field(mod_name, 'rh_2m',                &
      axes(1:2), Time, 'Relative humidity 2m above surface', 'percent')
+id_dtaudu_atm = register_diag_field(mod_name, 'dtaudu_atm',                &
+      axes(1:2), Time, 'd(stress component)/d(atmos u wind)', 'unknown')
+id_dtaudv_atm = register_diag_field(mod_name, 'dtaudv_atm',                &
+      axes(1:2), Time, 'd(stress component)/d(atmos v wind)', 'unknown')
 
 select case(r_conv_scheme)
 
@@ -823,7 +881,8 @@ subroutine idealized_moist_phys(Time, p_half, p_full, z_half, z_full, ug, vg, ps
                                 previous, current, dt_ug, dt_vg, dt_tg, dt_tracers, mask, kbot)
 
 type(time_type),            intent(in)    :: Time
-real, dimension(:,:,:,:),   intent(in)    :: p_half, p_full, z_half, z_full, ug, vg, tg
+!ruizhi modified to inout to change the pressure values
+real, dimension(:,:,:,:),   intent(inout)    :: p_half, p_full, z_half, z_full, ug, vg, tg
 real, dimension(:,:,:),     intent(in)    :: psg, wg_full
 real, dimension(:,:,:,:,:), intent(in)    :: grid_tracers
 integer,                    intent(in)    :: previous, current
@@ -842,6 +901,9 @@ integer, intent(in) , dimension(:,:),   optional :: kbot
 real, dimension(1,1,1):: tracer, tracertnd
 integer :: nql, nqi, nqa   ! tracer indices for stratiform clouds
 
+! Ruizhi add for debug
+integer, dimension(:), allocatable :: max_pos, min_pos
+
 if(current == previous) then
    delta_t = dt_real
 else
@@ -853,10 +915,18 @@ if (bucket) then
   filt      = 0.0
 endif
 
-
-rain = 0.0; snow = 0.0; precip = 0.0; klcls = 0
+rain = 0.0; snow = 0.0; precip = 0.0
 convective_rain = 0.0
 
+if (surface_boundary_no_phase_changes()) then
+  conv_dt_tg = 0.0
+  conv_dt_qg = 0.0
+  cond_dt_tg = 0.0
+  cond_dt_qg = 0.0
+  depth_change_lh = 0.0
+  depth_change_cond = 0.0
+  depth_change_conv = 0.0
+endif
 
 select case(r_conv_scheme)
 
@@ -872,7 +942,6 @@ case(SIMPLE_BETTS_CONV)
                                   cin,             invtau_q_relaxation,      &
                   invtau_t_relaxation,                           t_ref,      &
                                 klcls)
-
    tg_tmp = conv_dt_tg + tg(:,:,:,previous)
    qg_tmp = conv_dt_qg + grid_tracers(:,:,:,previous,nsphum)
 !  note the delta's are returned rather than the time derivatives
@@ -925,11 +994,16 @@ case(DRY_CONV)
 
     tg_tmp = conv_dt_tg*delta_t + tg(:,:,:,previous)
     qg_tmp = grid_tracers(:,:,:,previous,nsphum)
-
+    if(minval(tg_tmp(:,:,:)) < 0.0) then
+      print *, '(idealized moist physics, dry conv): negative min temp = ',minval(tg_tmp(:,:,:))
+    endif
     if(id_conv_dt_tg > 0) used = send_data(id_conv_dt_tg, conv_dt_tg, Time)
     if(id_cape  > 0) used = send_data(id_cape, cape, Time)
     if(id_cin  > 0) used = send_data(id_cin, cin, Time)
-
+    if(maxval(abs(conv_dt_tg)) > 1500) then
+      print *, '(dry conv): max abs conv_dt_tg = ', maxval(conv_dt_tg), ',', minval(conv_dt_tg)
+      print *, '(dry conv): at', maxloc(conv_dt_tg), ',', minloc(conv_dt_tg)
+    endif
 case(RAS_CONV)
 
     call ras   (is,   js,     Time,                                                  &
@@ -961,7 +1035,6 @@ case(RAS_CONV)
 
 
 case(NO_CONV)
-   conv_dt_tg = 0.0
    tg_tmp = tg(:,:,:,previous)
    qg_tmp = grid_tracers(:,:,:,previous,nsphum)
    conv_dt_tg = 0.0 ! I hate anyone who forgets to initialize arrays!
@@ -978,7 +1051,8 @@ dt_tracers(:,:,:,nsphum) = dt_tracers(:,:,:,nsphum) + conv_dt_qg
 convective_rain = precip
 
 ! Perform large scale convection
-if (r_conv_scheme .ne. DRY_CONV) then
+if ((.not. surface_boundary_no_phase_changes()) .and. &
+    r_conv_scheme .ne. DRY_CONV) then
   ! Large scale convection is a function of humidity only.  This is
   ! inconsistent with the dry convection scheme, don't run it!
   rain = 0.0; snow = 0.0
@@ -1003,6 +1077,13 @@ if (r_conv_scheme .ne. DRY_CONV) then
   if(id_cond_rain  > 0) used = send_data(id_cond_rain, rain, Time)
   if(id_precip     > 0) used = send_data(id_precip, precip, Time)
 
+endif
+
+if (surface_boundary_no_phase_changes()) then
+  if(id_cond_dt_qg > 0) used = send_data(id_cond_dt_qg, cond_dt_qg, Time)
+  if(id_cond_dt_tg > 0) used = send_data(id_cond_dt_tg, cond_dt_tg, Time)
+  if(id_cond_rain  > 0) used = send_data(id_cond_rain, rain, Time)
+  if(id_precip     > 0) used = send_data(id_precip, precip, Time)
 endif
 
 ! Call the simple cloud scheme in line with SPOOKIE-2 requirements
@@ -1046,13 +1127,21 @@ elseif(do_cloud_spookie) then
                        Time,                                &
                        tg(:,:,:,previous),                  &
                        grid_tracers(:,:,:,previous,nsphum), &
-                       ! inouts - 
+                       ! inouts -
                        cf_rad(:,:,:), cca_rad(:,:,:),       &
                        reff_rad(:,:,:), qcl_rad(:,:,:)      )
 endif
 
 ! Begin the radiation calculation by computing downward fluxes.
 ! This part of the calculation does not depend on the surface temperature.
+
+if (surface_boundary_is_fixed_sst()) then
+   call surface_boundary_apply_fixed_sst(t_surf, Time=Time)
+elseif (surface_boundary_is_gp()) then
+   ! gp_surface has no material surface; use the lowest atmospheric layer as
+   ! the SOCRATES lower-boundary temperature.
+   t_surf = tg(:,:,num_levels,previous)
+endif
 
 if(two_stream_gray) then
    call two_stream_gray_rad_down(is, js, Time, &
@@ -1077,7 +1166,7 @@ if(.not.mixed_layer_bc) then
 end if
 
 
-if(.not.gp_surface) then 
+if(.not.gp_surface) then
   call surface_flux(                                                        &
                   tg(:,:,num_levels,previous),                              &
  grid_tracers(:,:,num_levels,previous,nsphum),                              &
@@ -1089,7 +1178,7 @@ if(.not.gp_surface) then
                                   t_surf(:,:),                              &
                                   t_surf(:,:),                              &
                                   q_surf(:,:),                              &
-                                       bucket,                              & 
+                                       bucket,                              &
                     bucket_depth(:,:,current),                              &
                         max_bucket_depth_land,                              &
                          depth_change_lh(:,:),                              &
@@ -1142,6 +1231,8 @@ if(.not.gp_surface) then
   if(id_v_10m > 0) used = send_data(id_v_10m, v_10m, Time)
   if(id_q_2m > 0) used = send_data(id_q_2m, q_2m, Time)
   if(id_rh_2m > 0) used = send_data(id_rh_2m, rh_2m*1e2, Time)
+  if(id_dtaudu_atm > 0) used = send_data(id_dtaudu_atm, dtaudu_atm, Time)
+  if(id_dtaudv_atm > 0) used = send_data(id_dtaudv_atm, dtaudv_atm, Time)
 
 endif
 
@@ -1189,25 +1280,75 @@ endif
 if (do_socrates_radiation) then
     ! Socrates interface
     if((do_cloud_simple) .or. (do_cloud_spookie)) then
-       ! Simple cloud scheme outputs radii in microns, but Socrates expects 
+       ! Simple cloud scheme outputs radii in microns, but Socrates expects
        ! it in metres so convert it.
-       reff_rad = 1.e-6 * reff_rad 
+       reff_rad = 1.e-6 * reff_rad
     endif
-  
+
+    if (do_adjustment_pres) then
+      ! Check and adjust for current time level
+      do k = 1, size(p_full, 3) - 1
+          where (.not. (p_half(:,:,k,current) >= p_full(:,:,k,current) .and. &
+              p_full(:,:,k,current) >= p_half(:,:,k+1,current)))
+              ! Logarithmic interpolation for pressure
+              p_full(:,:,k,current) = exp( &
+                  (log(p_half(:,:,k,current)) + log(p_half(:,:,k+1,current))) / 2.0)
+              ! Linear interpolation for height
+              z_full(:,:,k,current) = &
+                  (z_half(:,:,k,current) + z_half(:,:,k+1,current)) / 2.0
+          end where
+      end do
+
+      ! Check and adjust for previous time level
+      do k = 1, size(p_full, 3) - 1
+          where (.not. (p_half(:,:,k,previous) >= p_full(:,:,k,previous) .and. &
+                p_full(:,:,k,previous) >= p_half(:,:,k+1,previous)))
+              ! Logarithmic interpolation for pressure
+              p_full(:,:,k,previous) = exp( &
+                  (log(p_half(:,:,k,previous)) + log(p_half(:,:,k+1,previous))) / 2.0)
+              ! Linear interpolation for height
+              z_full(:,:,k,previous) = &
+                  (z_half(:,:,k,previous) + z_half(:,:,k+1,previous)) / 2.0
+          end where
+      end do
+    endif
+
+    t_surf_rad = t_surf
+    if (surface_boundary_is_fixed_sst()) then
+       call surface_boundary_radiative_temperature(t_surf, &
+            real(input_planet_emissivity), t_surf_rad, Time)
+    endif
+
     call run_socrates(Time, Time+Time_step, rad_lat, rad_lon,                  &
                       tg(:,:,:,previous), grid_tracers(:,:,:,previous,nsphum), &
-                      t_surf(:,:), p_full(:,:,:,current),                      &
+                      t_surf_rad(:,:), p_full(:,:,:,current),                  &
                       p_half(:,:,:,current), z_full(:,:,:,current),            &
                       z_half(:,:,:,current), albedo, dt_tg(:,:,:),             &
                       net_surf_sw_down(:,:), surf_lw_down(:,:), delta_t,       &
                       do_cloud_simple, do_cloud_spookie, cf_rad(:,:,:),        &
                       reff_rad(:,:,:), qcl_rad(:,:,:) )
+    !print *, 'After SOCRATES, dt_tg', dt_tg
+    if (maxval(abs(dt_tg))>1500.0) then
+      print *, '(socrates): max dt_tg = ', maxval(dt_tg), 'and', minval(dt_tg)
+      !print *, 'at', maxloc(dt_tg), 'and', minloc(dt_tg)
+      max_pos = maxloc(dt_tg)
+      min_pos = minloc(dt_tg)
+      print *, 'with original temp',tg(max_pos(3),max_pos(2),max_pos(1),previous)
+      print *, 'and', tg(min_pos(3),min_pos(2),min_pos(1),previous)
+    endif
 endif
 #endif
 
 if(gp_surface) then
 
-    call gp_surface_flux (dt_tg(:,:,:), p_half(:,:,:,current), num_levels)
+    if (surface_boundary_is_gp()) then
+       call surface_boundary_apply_gp_sw_heat(dt_tg(:,:,:), &
+            p_half(:,:,:,current), num_levels, net_surf_sw_down(:,:), Time)
+       call surface_boundary_apply_gp_heat(dt_tg(:,:,:), &
+            p_half(:,:,:,current), num_levels, Time)
+    else
+       call gp_surface_flux (dt_tg(:,:,:), p_half(:,:,:,current), num_levels)
+    endif
 
     call compute_rayleigh_bottom_drag( 1,                     ie-is+1, &
                                        1,                     je-js+1, &
@@ -1238,6 +1379,15 @@ if(do_damping) then
                              dt_ug(:,:,:), dt_vg(:,:,:), dt_tg(:,:,:),                  &
                              dt_tracers(:,:,:,nsphum), dt_tracers(:,:,:,:),             &
                              z_pbl) ! have taken the names of arrays etc from vert_turb_driver below. Watch ntp from 2006 call to this routine?
+    !print *, '(ideal moist): current time:', Time
+    if (maxval(abs(ug(:,:,:,previous))) > 1500.0 .or. maxval(abs(vg(:,:,:,previous))) > 1500.0) then
+      print *, '(damping_driver): max ug = ', maxval(ug(:,:,:,previous)), ' min ug = ', minval(ug(:,:,:,previous))
+      print *, '(damping_driver): max vg = ', maxval(vg(:,:,:,previous)), ' min vg = ', minval(vg(:,:,:,previous))
+    endif
+    if (maxval(abs(dt_tg))>1500.0) then
+      print *, '(damping_driver): max dt_tg = ', maxval(dt_tg), 'and', minval(dt_tg)
+      print *, 'at', maxloc(dt_tg), 'and', minloc(dt_tg)
+    endif
 endif
 
 
@@ -1259,10 +1409,9 @@ if(turb) then
    grid_tracers(:,:,:,previous,nsphum), grid_tracers(:,:,:,previous,:), &
                           dt_ug(:,:,:),                   dt_vg(:,:,:), &
                           dt_tg(:,:,:),       dt_tracers(:,:,:,nsphum), &
-                          dt_tracers(:,:,:,:),            klcls(:,:), &
-                          do_lcl_diffusivity_depth,      diff_t(:,:,:), &
-                          diff_m(:,:,:),                     gust(:,:), &
-                                                            z_pbl(:,:) )
+                   dt_tracers(:,:,:,:),                  diff_t(:,:,:), &
+                         diff_m(:,:,:),                      gust(:,:), &
+                            z_pbl(:,:) )
 
       pbltop(is:ie,js:je) = z_pbl(:,:) ! added so that z_pbl can be used subsequently by damping_driver.
 
@@ -1312,7 +1461,7 @@ if(turb) then
    if(mixed_layer_bc) then
    call mixed_layer(                                                       &
                               Time, Time+Time_step,                        &
-                              js,                                          & 
+                              js,                                          &
                               je,                                          &
                               t_surf(:,:),                                 & ! t_surf is intent(inout)
                               flux_t(:,:),                                 &
@@ -1338,11 +1487,17 @@ if(turb) then
    if(id_diff_dt_tg > 0) used = send_data(id_diff_dt_tg, dt_tg - non_diff_dt_tg, Time)
    if(id_diff_dt_qg > 0) used = send_data(id_diff_dt_qg, dt_tracers(:,:,:,nsphum) - non_diff_dt_qg, Time)
    if(id_diss_heat > 0) used  = send_data(id_diss_heat, diss_heat, Time)
+   if(id_dtaudu_atm > 0) used = send_data(id_dtaudu_atm, dtaudu_atm, Time)
+   if(id_dtaudv_atm > 0) used = send_data(id_dtaudv_atm, dtaudv_atm, Time)
 
 endif ! if(turb) then
 
 ! Adding relative humidity calculation so as to allow comparison with Frierson's thesis.
-   call rh_calc (p_full(:,:,:,previous),tg_tmp,qg_tmp,RH)
+   if (surface_boundary_no_phase_changes()) then
+      RH = 0.0
+   else
+      call rh_calc (p_full(:,:,:,previous),tg_tmp,qg_tmp,RH)
+   endif
    if(id_rh >0) used = send_data(id_rh, RH*100., Time)
 
 ! Add bucket
@@ -1395,6 +1550,10 @@ if(bucket) then
    if(id_bucket_depth_lh > 0) used = send_data(id_bucket_depth_lh, depth_change_lh(:,:), Time)
 
 endif
+!if (maxval(abs(ug(:,:,:,previous))) > 800.0 .or. maxval(abs(vg(:,:,:,previous))) > 800.0) then
+!  print *, '(ideal moist): max ug = ', maxval(ug(:,:,:,previous)), ' min ug = ', minval(ug(:,:,:,previous))
+!  print *, '(ideal moist): max vg = ', maxval(vg(:,:,:,previous)), ' min vg = ', minval(vg(:,:,:,previous))
+!endif
 ! end Add bucket section
 
 end subroutine idealized_moist_phys
@@ -1410,9 +1569,10 @@ if(turb) then
    call vert_diff_end
    call vert_turb_driver_end
 endif
-call lscale_cond_end
+if (.not. surface_boundary_no_phase_changes()) call lscale_cond_end
 if(mixed_layer_bc)  call mixed_layer_end(t_surf, bucket_depth, bucket)
 if(do_damping) call damping_driver_end
+call surface_boundary_end()
 
 #ifdef SOC_NO_COMPILE
  !No need to end socrates

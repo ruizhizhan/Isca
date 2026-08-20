@@ -68,10 +68,10 @@ use grid_fourier_mod, only: grid_fourier_init, grid_fourier_end, trans_grid_to_f
 ! Fields are transformed from the transform grid to spherical harmonics
 !   and back by trans_spherical_to_grid and trans_grid_to_spherical
 !
-! The two utilities, divide_by_cos and divide_by_cos2, provide convenient 
-!   ways of dividing grid fields by cos(lat) and cos(lat)**2, 
+! The two utilities, divide_by_cos and divide_by_cos2, provide convenient
+!   ways of dividing grid fields by cos(lat) and cos(lat)**2,
 !   as is often required when transforming to and fro in different contexts,
-!   without having to compute or retrieve the gaussian latitudes explicitly.  
+!   without having to compute or retrieve the gaussian latitudes explicitly.
 !
 ! trans_filter transforms a grid field to the spectral domain, multiplies
 !   by a filter in the spectral domain, and then transforms back
@@ -204,7 +204,7 @@ logical :: module_is_initialized = .false.
 integer :: npes
 integer, dimension(2) :: grid_layout, spectral_layout
 integer :: xmaxsize, ymaxsize   !used for dimensioning in transpose routines
-logical :: debug=.FALSE.
+logical :: debug=.false.
 integer :: ms, me, ns, ne, is, ie, js, je
 
 real, allocatable, dimension(:) :: lat_boundaries_global, lon_boundaries_global
@@ -298,10 +298,10 @@ end if
 call spec_mpp_init( num_fourier, num_spherical, num_lon, lat_max )
 call get_grid_domain(is, ie, js, je)
 call get_spec_domain(ms, me, ns, ne)
-   
+
 ! initialize spherical_fourier (which initializes spherical)
 call spherical_fourier_init(radius, lat_max, num_fourier, fourier_inc, num_spherical, &
-                            south_to_north=south_to_north_local, make_symmetric=make_symmetric_local)   
+                            south_to_north=south_to_north_local, make_symmetric=make_symmetric_local)
 
 trunc_fourier = num_fourier
 
@@ -812,8 +812,8 @@ complex, intent(in),    dimension(:,:,:) :: field_spec
 real,    intent(in),    dimension(:,:,:) :: u_grid, v_grid
 real,    intent(inout), dimension(:,:,:) :: tendency
 
-real,    dimension(size(u_grid,    1), size(u_grid,    2), size(u_grid,    3)) :: dx_grid, dy_grid 
-complex, dimension(size(field_spec,1), size(field_spec,2), size(field_spec,3)) :: dx_spec, dy_spec 
+real,    dimension(size(u_grid,    1), size(u_grid,    2), size(u_grid,    3)) :: dx_grid, dy_grid
+complex, dimension(size(field_spec,1), size(field_spec,2), size(field_spec,3)) :: dx_spec, dy_spec
 
 if(.not.module_is_initialized) then
   call error_mesg('horizontal_advection','transforms module is not initialized', FATAL)
@@ -869,7 +869,7 @@ integer, intent(out) :: num_fourier_out
 if(.not.module_is_initialized) then
   call error_mesg('get_num_fourier','transforms module is not initialized', FATAL)
 end if
-    
+
 num_fourier_out = num_fourier
 
 return
@@ -884,7 +884,7 @@ integer, intent(out) :: fourier_inc_out
 if(.not.module_is_initialized) then
   call error_mesg('get_fourier_inc','transforms module is not initialized', FATAL)
 end if
-    
+
 fourier_inc_out = fourier_inc
 
 return
@@ -899,7 +899,7 @@ integer, intent(out) :: num_spherical_out
 if(.not.module_is_initialized) then
   call error_mesg('get_num_spherical','transforms module is not initialized', FATAL)
 end if
-    
+
 num_spherical_out = num_spherical
 
 return

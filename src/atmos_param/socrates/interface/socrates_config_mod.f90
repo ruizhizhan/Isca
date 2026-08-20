@@ -11,11 +11,14 @@ implicit none
 TYPE (StrCtrl), SAVE :: sw_control, lw_control
 TYPE (StrSpecData), SAVE :: sw_spectrum, lw_spectrum
 
+!  do_miniseconds
+LOGICAL :: do_miniseconds = .FALSE.
+
 !  Set a grey surface albedo
 LOGICAL :: l_planet_grey_surface = .TRUE.
 
   ! Socrates inputs from namelist
-  
+
   REAL :: stellar_constant = 1368.22 !Consistent with RRTM default
   LOGICAL :: tidally_locked = .FALSE.
   !Options for annual-mean incoming solar, as prescribed in Frierson's grey scheme.
@@ -28,25 +31,24 @@ LOGICAL :: l_planet_grey_surface = .TRUE.
   character(len=256) :: sw_spectral_filename='unset'
   character(len=256) :: sw_hires_spectral_filename='unset'
   logical :: account_for_effect_of_water=.TRUE. !if False then radiation is fed water mixing ratios = 0. If true it's fed mixing ratios based on model specific humidity.
+  logical :: use_constant_h2o_mmr=.FALSE. !If true, use the uniform h2o_mix_ratio instead of model specific humidity.
+  real(r_def) :: h2o_mix_ratio = 0.0 !Uniform H2O mass mixing ratio supplied directly to SOCRATES.
   logical :: account_for_effect_of_ozone=.TRUE. !if False then radiation is fed ozone mixing ratios = 0. If true it's fed mixing ratios based on model ozone field.
   logical :: do_read_ozone = .FALSE. ! read ozone from an external file?
   character(len=256) :: ozone_file_name='ozone' !Name of file containing ozone field - n.b. don't need to include '.nc'
   character(len=256) :: ozone_field_name='ozone' !Name of ozone variable in ozone file
   logical            :: input_o3_file_is_mmr=.true. ! Does the ozone input file contain values as a mass mixing ratio (set to true) or a volume mixing ratio (set to false)?
-  logical :: do_read_co2 = .FALSE. ! read ozone from an external file?
+  logical :: do_read_co2 = .FALSE. ! read CO2 from an external file?
   character(len=256) :: co2_file_name='co2' !Name of file containing co2 field - n.b. don't need to include '.nc'
-  character(len=256) :: co2_field_name='co2' !Name of co2 variable in co2 file  
+  character(len=256) :: co2_field_name='co2' !Name of co2 variable in co2 file
   real(r_def) :: input_planet_emissivity = 1.0 !Emissivity of surface. Defined as constant all over surface.
-  real :: co2_ppmv = 300. !Default CO2 concentration in PPMV
+  real :: co2_ppmv = 0.0 !Default CO2 concentration in PPMV, Ruizhi set to 0
   logical ::  input_co2_mmr=.false. !Socrates wants input concentrations as mmr not vmr, so need to make sure input data supplied is converted if necessary
 
-  logical :: do_scm_ozone=.false. ! read single column ozone from namelist? note: ONLY when using SCM
-  real(r_def), dimension(100) :: scm_ozone = -1 ! input array for single column ozone. max number of levels = 100 
-
-  logical :: use_pressure_interp_for_half_levels = .False. !By default (.False.) does linear interpolation in height for half-level temperatures. True does linear interp using pressure. 
+  logical :: use_pressure_interp_for_half_levels = .False. !By default (.False.) does linear interpolation in height for half-level temperatures. True does linear interp using pressure.
 
   ! Incoming radiation options for namelist
-  
+
   integer   :: solday=0  ! if >0, do perpetual run corresponding to day of the year = solday \in [0,days per year]
   logical   :: do_rad_time_avg = .true. ! Average coszen for SW radiation over dt_rad?
   real      :: equinox_day=0.75                ! fraction of the year defining NH autumn equinox \in [0,1]
@@ -60,31 +62,40 @@ LOGICAL :: l_planet_grey_surface = .TRUE.
 
 
   ! Well mixed gas concentrations (kg / kg) #Don't know the source of these numbers. Need to check them. e.g. co mix ratio.
+  ! Ruizhi set these initial values to zero
   REAL(r_def) :: co_mix_ratio = 0.0
-  REAL(r_def) :: n2o_mix_ratio = 4.945e-07
+  REAL(r_def) :: n2o_mix_ratio = 0.0 !4.945e-07
   REAL(r_def) :: n2_mix_ratio = 0.0
-  REAL(r_def) :: ch4_mix_ratio = 1.006e-06
-  REAL(r_def) :: o2_mix_ratio = 0.2314
+  REAL(r_def) :: ch4_mix_ratio = 0.0 !1.006e-06
+  REAL(r_def) :: o2_mix_ratio = 0.0 !0.2314
   REAL(r_def) :: so2_mix_ratio = 0.0
-  REAL(r_def) :: cfc11_mix_ratio = 1.110e-09
-  REAL(r_def) :: cfc12_mix_ratio = 2.187e-09
-  REAL(r_def) :: cfc113_mix_ratio = 4.826e-10
-  REAL(r_def) :: hcfc22_mix_ratio = 6.866e-10
-  REAL(r_def) :: hfc134a_mix_ratio = 2.536e-10
+  REAL(r_def) :: cfc11_mix_ratio = 0.0 !1.110e-09
+  REAL(r_def) :: cfc12_mix_ratio = 0.0 !2.187e-09
+  REAL(r_def) :: cfc113_mix_ratio = 0.0 !4.826e-10
+  REAL(r_def) :: hcfc22_mix_ratio = 0.0 !6.866e-10
+  REAL(r_def) :: hfc134a_mix_ratio = 0.0 !2.536e-10
+  REAL(r_def) :: hfc125_mix_ratio = 0.0
+  REAL(r_def) :: h2_mix_ratio = 0.0
+  REAL(r_def) :: nh3_mix_ratio = 0.0
+  REAL(r_def) :: h2s_mix_ratio = 0.0
+  REAL(r_def) :: hcl_mix_ratio = 0.0
+  REAL(r_def) :: sio_mix_ratio = 0.0
+  REAL(r_def) :: sio2_mix_ratio = 0.0
+  REAL(r_def) :: mgo_mix_ratio = 0.0
 
 
   ! Whether to include radiative effects of particular gases
-  
-  logical   :: inc_h2o = .TRUE.
+  ! Set all to False -- Ruizhi
+  logical   :: inc_h2o = .FALSE.
 !   control%l_h2o            = .TRUE.
 
-  logical   :: inc_co2 = .TRUE.
+  logical   :: inc_co2 = .FALSE.
 !  control%l_co2            = .TRUE.
-  
-  logical   :: inc_co  = .FALSE. 
+
+  logical   :: inc_co  = .FALSE.
 !   control%l_co             = .FALSE.
 
-  logical   :: inc_o3  = .TRUE.
+  logical   :: inc_o3  = .FALSE.
 !  control%l_o3             = .TRUE.
 
   logical   :: inc_n2o  = .FALSE.
@@ -114,13 +125,41 @@ LOGICAL :: l_planet_grey_surface = .TRUE.
   logical   :: inc_hfc134a=.FALSE.
 !   control%l_hfc134a        = .FALSE.
 
+  logical   :: inc_n2   = .FALSE.
+!   control%l_n2             = .FALSE.
+
+  logical   :: inc_hfc125= .FALSE.
+!   control%l_hfc125         = .FALSE.
+
+  logical   :: inc_h2   = .FALSE.
+!   control%l_h2             = .FALSE.
+
+  logical   :: inc_nh3  = .FALSE.
+!   control%l_nh3            = .FALSE.
+
+  logical   :: inc_h2s  = .FALSE.
+!   control%l_h2s            = .FALSE.
+
+  logical   :: inc_hcl  = .FALSE.
+!   control%l_hcl            = .FALSE.
+
+  logical   :: inc_sio  = .FALSE.
+!   control%l_sio            = .FALSE.
+
+  logical   :: inc_sio2 = .FALSE.
+!   control%l_sio2           = .FALSE.
+
+  logical   :: inc_mgo  = .FALSE.
+!   control%l_mgo            = .FALSE.
+
 
   NAMELIST/socrates_rad_nml/ stellar_constant, tidally_locked, lw_spectral_filename, lw_hires_spectral_filename, &
                              sw_spectral_filename, sw_hires_spectral_filename, socrates_hires_mode, &
                              input_planet_emissivity, co2_ppmv, &
-                             account_for_effect_of_water, account_for_effect_of_ozone, &
+                             account_for_effect_of_water, use_constant_h2o_mmr, h2o_mix_ratio, &
+                             account_for_effect_of_ozone, &
                              do_read_ozone, ozone_file_name, ozone_field_name, input_o3_file_is_mmr, &
-                             do_read_co2, co2_file_name, co2_field_name, input_co2_mmr, &                             
+                             do_read_co2, co2_file_name, co2_field_name, input_co2_mmr, &
                              solday, do_rad_time_avg, equinox_day,  &
                              store_intermediate_rad, dt_rad_avg, dt_rad, &
                              chunk_size, &
@@ -128,9 +167,13 @@ LOGICAL :: l_planet_grey_surface = .TRUE.
                              o2_mix_ratio, so2_mix_ratio, cfc11_mix_ratio, &
                              cfc12_mix_ratio, cfc113_mix_ratio, hcfc22_mix_ratio, &
                              hfc134a_mix_ratio, n2_mix_ratio, &
+                             hfc125_mix_ratio, h2_mix_ratio, nh3_mix_ratio, &
+                             h2s_mix_ratio, hcl_mix_ratio, sio_mix_ratio, &
+                             sio2_mix_ratio, mgo_mix_ratio, &
                              inc_h2o, inc_co2, inc_co, inc_o3, inc_n2o, inc_ch4, inc_o2, &
                              inc_so2, inc_cfc11, inc_cfc12, inc_cfc113, inc_hcfc22, inc_hfc134a, &
-                             use_pressure_interp_for_half_levels,  &
-                             frierson_solar_rad, del_sol, del_sw, do_scm_ozone, scm_ozone
-
+                             inc_n2, inc_hfc125, inc_h2, inc_nh3, inc_h2s, &
+                             inc_hcl, inc_sio, inc_sio2, inc_mgo, &
+                             use_pressure_interp_for_half_levels, &
+                             frierson_solar_rad, del_sol, del_sw, do_miniseconds
 end module socrates_config_mod

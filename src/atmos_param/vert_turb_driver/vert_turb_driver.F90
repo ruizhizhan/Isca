@@ -56,13 +56,13 @@ use   diag_manager_mod, only: register_diag_field, send_data
 use   time_manager_mod, only: time_type, get_time, operator(-)
 
 use      constants_mod, only: rdgas, rvgas, kappa
- 
+
 use            mpp_mod, only: input_nml_file
 use            fms_mod, only: mpp_pe, mpp_root_pe, stdlog, &
                               error_mesg, open_namelist_file, file_exist, &
                               check_nml_error, close_file, FATAL, &
                               write_version_number
- 
+
 
 use  field_manager_mod, only: MODEL_ATMOS
 
@@ -108,14 +108,14 @@ logical            :: module_is_initialized = .false.
  logical :: do_stable_bl     = .false.
  logical :: use_tau          = .true.
  logical :: do_entrain    = .false.
- logical :: do_simple = .false. 
+ logical :: do_simple = .false.
 
  character(len=24) :: gust_scheme  = 'constant' ! valid schemes are:
                                                 !   => 'constant'
                                                 !   => 'beljaars'
  real              :: constant_gust = 1.0
  real              :: gust_factor   = 1.0
- 
+
  namelist /vert_turb_driver_nml/ do_shallow_conv, do_mellor_yamada, &
                                  gust_scheme, constant_gust, use_tau, &
                                  do_molecular_diffusion, do_stable_bl, &
@@ -127,7 +127,7 @@ logical            :: module_is_initialized = .false.
 integer :: id_tke,    id_lscale, id_lscale_0, id_z_pbl, id_gust,  &
            id_diff_t, id_diff_m, id_diff_sc, id_z_full, id_z_half,&
            id_uwnd,   id_vwnd,   id_diff_t_stab, id_diff_m_stab,  &
-           id_diff_t_entr, id_diff_m_entr    
+           id_diff_t_entr, id_diff_m_entr
 
 real :: missing_value = -999.
 
@@ -144,8 +144,8 @@ subroutine vert_turb_driver (is, js, Time, Time_next, dt, tdtlw,     &
                              p_half, p_full, z_half, z_full, u_star,   &
                              b_star, q_star, rough, lat, convect,      &
                              u, v, t, q, r, um, vm, tm, qm, rm,        &
-                             udt, vdt, tdt, qdt, rdt, ind_lcl, do_lcl_diffusivity_depth, diff_t, diff_m,  &
-                             gust, z_pbl, mask, kbot           )
+                             udt, vdt, tdt, qdt, rdt, diff_t, diff_m,  &
+                             gust, z_pbl, mask, kbot                   )
 
 !-----------------------------------------------------------------------
 integer,         intent(in)         :: is, js
@@ -153,16 +153,14 @@ type(time_type), intent(in)         :: Time, Time_next
    real,         intent(in)         :: dt
    real, intent(in), dimension(:,:) :: frac_land, u_star, b_star,  &
                                        q_star, rough, lat
-logical, intent(in), dimension(:,:) :: convect       
+logical, intent(in), dimension(:,:) :: convect
    real, intent(in), dimension(:,:,:) :: tdtlw, p_half, p_full, &
                                          z_half, z_full, &
                                          u, v, t, q, um, vm, tm, qm, &
                                          udt, vdt, tdt, qdt
    real, intent(in) ,   dimension(:,:,:,:) :: r, rm, rdt
-   integer, intent(in), dimension(:,:) :: ind_lcl
-   logical, intent(in) :: do_lcl_diffusivity_depth
    real, intent(out),   dimension(:,:,:) :: diff_t, diff_m
-   real, intent(out),   dimension(:,:)   :: gust, z_pbl 
+   real, intent(out),   dimension(:,:)   :: gust, z_pbl
    real, intent(in),optional, dimension(:,:,:) :: mask
 integer, intent(in),optional, dimension(:,:) :: kbot
 !-----------------------------------------------------------------------
@@ -217,9 +215,9 @@ logical :: used
       if (strat_cloud_on) then
            nt=size(r,4)
            if (nt == 0 .or. nt < max(nql,nqi,nqa))                    &
-        call error_mesg ('vert_turb_driver',                  & 
+        call error_mesg ('vert_turb_driver',                  &
                      'number of tracers less than nql or nqi or nqa', &
-      FATAL) 
+      FATAL)
            if (use_tau) then
                 qlin (:,:,:)=r(:,:,:,nql)
                 qiin (:,:,:)=r(:,:,:,nqi)
@@ -243,21 +241,21 @@ logical :: used
    diff_t = 0.0
    diff_m = 0.0
    z_pbl = -999.0
-   
+
 !-------------------------------------------------------------------
-! initiallize variables   
-   vspblcap = 0.0   
-   
+! initiallize variables
+   vspblcap = 0.0
+
 !-----------------------------------------------------------------------
 if (do_mellor_yamada) then
 
 !    ----- virtual temp ----------
      ape(:,:,:)=(p_full(:,:,:)*p00inv)**(-kappa)
-     if(do_simple) then 
+     if(do_simple) then
        thv(:,:,:)=tt(:,:,:)*ape(:,:,:)
      else
        thv(:,:,:)=tt(:,:,:)*(qq(:,:,:)*d608+1.0)*ape(:,:,:)
-     endif  
+     endif
      if (present(mask)) where (mask < 0.5) thv = 200.
 
  endif
@@ -308,15 +306,11 @@ if (do_mellor_yamada) then
 !---------------------------
 !------------------- non-local K scheme --------------
 
-    if (do_lcl_diffusivity_depth) then 
-      call diffusivity ( tt, qq, uu, vv, p_full, p_half, z_full, z_half,   &
-                         u_star, b_star, z_pbl, diff_m, diff_t, &
-                         ind_lcl = ind_lcl, kbot = kbot)
-    else 
-      call diffusivity ( tt, qq, uu, vv, p_full, p_half, z_full, z_half,   &
-                         u_star, b_star, z_pbl, diff_m, diff_t, &
-                         kbot = kbot)
-    endif 
+
+    call diffusivity ( tt, qq, uu, vv, p_full, p_half, z_full, z_half,   &
+                       u_star, b_star, z_pbl, diff_m, diff_t, &
+                       kbot = kbot)
+
 !---------------------------
 else if (do_edt) then
 !----------------------------
@@ -324,7 +318,7 @@ else if (do_edt) then
 !    ----- time step for prognostic tke calculation -----
       call get_time (Time_next-Time, sec, day)
       dt_tke = real(sec+day*86400)
- 
+
 
       tke = 0.0
 
@@ -335,10 +329,10 @@ else if (do_edt) then
 
 
  endif
- 
 
 
- 
+
+
 !------------------------------------------------------------------
 ! --- boundary layer entrainment parameterization
 
@@ -349,7 +343,7 @@ else if (do_edt) then
             qlin,qiin,qain,uu,vv,z_full,p_full,z_half,p_half,diff_m,   &
     diff_t,diff_m_entr,diff_t_entr,use_entr,z_pbl,vspblcap,    &
     kbot=kbot)
-   
+
    endif
 
 !-----------------------------------------------------------------------
@@ -363,29 +357,29 @@ CALL STABLE_BL_TURB( is, js, Time_next, tt, qq, qlin, qiin, uu,&
                      vv, z_half, z_full, u_star, b_star, lat,  &
      diff_m_stab, diff_t_stab,                 &
      vspblcap = vspblcap, kbot=kbot)
-     
+
             diff_m = use_entr*diff_m_entr + (1-use_entr)*diff_m_stab
             diff_t = use_entr*diff_t_entr + (1-use_entr)*diff_t_stab
-    
+
             !for diagnostic purposes only, save the stable_bl_turb
             !coefficient only where it was used
-    
+
             diff_m_stab = (1-use_entr)*diff_m_stab
-            diff_t_stab = (1-use_entr)*diff_t_stab    
-         
+            diff_t_stab = (1-use_entr)*diff_t_stab
+
 else
 
 CALL STABLE_BL_TURB( is, js, Time_next, tt, qq, qlin, qiin, uu,&
                      vv, z_half, z_full, u_star, b_star, lat,  &
      diff_m_stab, diff_t_stab,kbot=kbot)
-     
+
             diff_m = diff_m +  MAX( diff_m_stab - diff_m, 0.0 )
             diff_t = diff_t +  MAX( diff_t_stab - diff_t, 0.0 )
-    
+
 end if
-        
+
     endif
-   
+
 !-----------------------------------------------------------------------
 !------------------ shallow convection ???? ----------------------------
 
@@ -441,13 +435,13 @@ if (do_mellor_yamada) then
 
 end if
 
-if (do_edt) then 
-    
+if (do_edt) then
+
 !     --- set up local mask for fields with surface data ---
     if ( present(mask) ) then
           lmask(:,:,1)        = .true.
           lmask(:,:,2:nlev+1) = mask(:,:,1:nlev) > 0.5
-     else   
+     else
         lmask = .true.
        endif
 
@@ -456,7 +450,7 @@ if (do_edt) then
         used = send_data ( id_tke, tke, Time_next, is, js, 1,     &
                           mask=lmask )
       endif
- 
+
 end if
 
 !------- boundary layer depth -------
@@ -545,23 +539,23 @@ end if
       endif
       used = send_data ( id_z_half, z_half, Time_next, is, js, 1, mask=lmask )
    endif
-   
+
    if ( id_z_full > 0 ) then
       used = send_data ( id_z_full, z_full, Time_next, is, js, 1, rmask=mask)
    endif
-   
+
 !--- zonal and meridional wind on mass grid -------
 
    if ( id_uwnd > 0 ) then
       used = send_data ( id_uwnd, uu, Time_next, is, js, 1, rmask=mask)
    endif
-  
+
    if ( id_vwnd > 0 ) then
       used = send_data ( id_vwnd, vv, Time_next, is, js, 1, rmask=mask)
    endif
-  
- 
-   
+
+
+
 !-----------------------------------------------------------------------
 
 end subroutine vert_turb_driver
@@ -591,7 +585,7 @@ subroutine vert_turb_driver_init (lonb, latb, id, jd, kd, axes, Time, &
 #ifdef INTERNAL_FILE_NML
    read (input_nml_file, nml=vert_turb_driver_nml, iostat=io)
    ierr = check_nml_error(io,'vert_turb_driver_nml')
-#else   
+#else
       if (file_exist('input.nml')) then
          unit = open_namelist_file (file='input.nml')
          ierr=1; do while (ierr /= 0)
@@ -619,7 +613,7 @@ subroutine vert_turb_driver_init (lonb, latb, id, jd, kd, axes, Time, &
       if (do_molecular_diffusion .and. do_mellor_yamada)  &
          call error_mesg ( 'vert_turb_driver_mod', 'cannot activate '//&
               'molecular diffusion with mellor_yamada', FATAL)
- 
+
        if (do_molecular_diffusion .and. do_edt)  &
          call error_mesg ( 'vert_turb_driver_mod', 'cannot activate '//&
            'molecular diffusion with EDT', FATAL)
@@ -630,7 +624,7 @@ d622   = rdgas/rvgas
 d378   = 1.-d622
 d608   = d378/d622
 !-----------------------------------------------------------------------
-         
+
        if (strat_cloud_on) then
 ! get tracer indices for stratiform cloud variables
           nql = get_tracer_index ( MODEL_ATMOS, 'liq_wat' )
@@ -655,7 +649,7 @@ d608   = d378/d622
       if (do_edt)           call edt_init (lonb, latb, axes,Time,id,jd,kd)
 
       if (do_entrain)       call entrain_init (lonb, latb, axes,Time,id,jd,kd)
-      
+
 !-----------------------------------------------------------------------
 !----- initialize diagnostic fields -----
 
@@ -695,12 +689,12 @@ if (do_mellor_yamada) then
 endif
 
  if (do_edt) then
- 
+
    id_tke = &
    register_diag_field ( mod_name, 'tke', axes(half), Time,      &
                          'turbulent kinetic energy',  'm2/s2'   , &
                          missing_value=missing_value               )
- 
+
   end if
 
    id_z_pbl = &
@@ -786,10 +780,10 @@ end subroutine vert_turb_driver_end
 !
 ! <DESCRIPTION>
 ! write out restart file.
-! Arguments: 
-!   timestamp (optional, intent(in)) : A character string that represents the model time, 
+! Arguments:
+!   timestamp (optional, intent(in)) : A character string that represents the model time,
 !                                      used for writing restart. timestamp will append to
-!                                      the any restart file name as a prefix. 
+!                                      the any restart file name as a prefix.
 ! </DESCRIPTION>
 !
 subroutine vert_turb_driver_restart(timestamp)
@@ -801,4 +795,3 @@ end subroutine vert_turb_driver_restart
 
 
 end module vert_turb_driver_mod
-

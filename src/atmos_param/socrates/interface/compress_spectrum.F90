@@ -64,6 +64,12 @@ DO i=1, spec%gas%n_absorb
       ((spec%gas%type_absorb(i) == ip_k)       .AND. con%l_k      ) .OR.       &
       ((spec%gas%type_absorb(i) == ip_li)      .AND. con%l_li     ) .OR.       &
       ((spec%gas%type_absorb(i) == ip_rb)      .AND. con%l_rb     ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_n2)      .AND. con%l_n2     ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_h2s)     .AND. con%l_h2s    ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_hcl)     .AND. con%l_hcl    ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_sio)     .AND. con%l_sio    ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_sio2)    .AND. con%l_sio2   ) .OR.       &
+      ((spec%gas%type_absorb(i) == ip_mgo)     .AND. con%l_mgo    ) .OR.       &
       ((spec%gas%type_absorb(i) == ip_cs)      .AND. con%l_cs     )) THEN
     l_retain_absorb(i)=.TRUE.
   END IF

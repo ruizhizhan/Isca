@@ -18,7 +18,7 @@
 !! along with FMS. if not, see: http://www.gnu.org/licenses/gpl.txt  !!
 !!                                                                   !!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
- 
+
 module atmosphere_mod
 
 #ifdef INTERNAL_FILE_NML
@@ -32,25 +32,17 @@ use                  fms_mod, only: set_domain, write_version_number, field_size
 
 use            constants_mod, only: grav, pi
 
+use           transforms_mod, only: trans_grid_to_spherical, trans_spherical_to_grid, &
+                                    get_deg_lon, get_deg_lat, get_grid_boundaries, grid_domain,    &
+                                    spectral_domain, get_grid_domain, get_lon_max, get_lat_max, atmosphere_domain
+
 use         time_manager_mod, only: time_type, get_time, operator( + )
 
 use     press_and_geopot_mod, only: compute_pressures_and_heights
 
-#ifdef COLUMN_MODEL
-  use             spec_mpp_mod, only: grid_domain, get_grid_domain, atmosphere_domain
-  use               column_mod, only: column_init, column, column_end, &
-                                      get_axis_id, column_diagnostics, get_num_levels, &
-                                      get_surf_geopotential, get_initial_fields
-  use          column_grid_mod, only: get_deg_lon, get_deg_lat, get_grid_boundaries, &
-                                      get_lon_max, get_lat_max  
-#else
-  use    spectral_dynamics_mod, only: spectral_dynamics_init, spectral_dynamics, spectral_dynamics_end, &
-                                      get_num_levels, get_axis_id, spectral_diagnostics, get_initial_fields, &
-                                      complete_robert_filter, get_surf_geopotential
-  use           transforms_mod, only: trans_grid_to_spherical, trans_spherical_to_grid, &
-                                      get_deg_lon, get_deg_lat, get_grid_boundaries, grid_domain,    &
-                                      spectral_domain, get_grid_domain, get_lon_max, get_lat_max, atmosphere_domain
-#endif
+use    spectral_dynamics_mod, only: spectral_dynamics_init, spectral_dynamics, spectral_dynamics_end, &
+                                    get_num_levels, get_axis_id, spectral_diagnostics, get_initial_fields, &
+                                    complete_robert_filter, get_surf_geopotential
 
 use          tracer_type_mod, only: tracer_type
 
@@ -68,7 +60,7 @@ private
 
 character(len=128) :: version= &
 '$Id: atmosphere.F90,v 19.0.2.1 2013/01/24 14:54:27 pjp Exp $'
-      
+
 character(len=128) :: tagname= &
 '$Name:  $'
 character(len=10), parameter :: mod_name='atmosphere'
@@ -79,14 +71,17 @@ public :: atmosphere_init, atmosphere, atmosphere_end, atmosphere_domain
 
 !=================================================================================================================================
 logical :: idealized_moist_model = .false.
+logical :: artificial_damping = .false.
+logical :: zero_wind = .false.
+real    :: max_dt_tg = 9999.
 
-namelist/atmosphere_nml/ idealized_moist_model
+namelist/atmosphere_nml/ idealized_moist_model,artificial_damping,max_dt_tg,zero_wind
 
 !=================================================================================================================================
 
 integer, parameter :: num_time_levels = 2
 integer :: is, ie, js, je, num_levels, num_tracers, nhum
-logical :: dry_model, column_model
+logical :: dry_model
 
 real, allocatable, dimension(:,:,:,:) :: p_half, p_full
 real, allocatable, dimension(:,:,:,:) :: z_half, z_full
@@ -133,7 +128,7 @@ call write_version_number(version, tagname)
 
 #ifdef INTERNAL_FILE_NML
    read (input_nml_file, nml=atmosphere_nml, iostat=io)
-#else  
+#else
    if ( file_exist('input.nml') ) then
       nml_unit = open_namelist_file()
       read (nml_unit, atmosphere_nml, iostat=io)
@@ -150,13 +145,7 @@ dt_real      = float(dt_integer)
 
 call get_number_tracers(MODEL_ATMOS, num_prog=num_tracers)
 allocate (tracer_attributes(num_tracers))
-#ifdef COLUMN_MODEL
-  call column_init(Time, Time_step, tracer_attributes, dry_model, nhum)
-  column_model = .true.
-#else
-  call spectral_dynamics_init(Time, Time_step, tracer_attributes, dry_model, nhum)
-  column_model = .false.
-#endif 
+call spectral_dynamics_init(Time, Time_step, tracer_attributes, dry_model, nhum)
 call get_grid_domain(is, ie, js, je)
 call get_num_levels(num_levels)
 
@@ -297,6 +286,21 @@ endif
 
 Time_next = Time + Time_step
 
+if(artificial_damping) then
+  where (tg(:,:,:,previous) < 1.0)
+      tg(:,:,:,previous) = 1.0
+  end where
+  where (tg(:,:,:,previous) > 4500)
+      tg(:,:,:,previous) = 4000
+  end where
+  where (tg(:,:,:,current ) < 1.0)
+      tg(:,:,:,current ) = 1.0
+  end where
+  where (tg(:,:,:,current ) > 4500)
+      tg(:,:,:,current ) = 4000
+  end where
+endif
+
 if(idealized_moist_model) then
    call idealized_moist_phys(Time, p_half, p_full, z_half, z_full, ug, vg, psg, wg_full, tg, grid_tracers, &
                              previous, current, dt_ug, dt_vg, dt_tg, dt_tracers)
@@ -316,18 +320,53 @@ if(previous == current) then
 else
   future = previous
 endif
-#ifdef COLUMN_MODEL
-call column(Time, psg(:,:,future), ug(:,:,:,future), vg(:,:,:,future), &
-                       tg(:,:,:,future), tracer_attributes, grid_tracers(:,:,:,:,:), future, &
-                       dt_psg, dt_ug, dt_vg, dt_tg, dt_tracers, wg_full, &
-                       p_full(:,:,:,current), p_half(:,:,:,current), z_full(:,:,:,current))
-#else 
-  call spectral_dynamics(Time, psg(:,:,future), ug(:,:,:,future), vg(:,:,:,future), &
-                       tg(:,:,:,future), tracer_attributes, grid_tracers(:,:,:,:,:), future, &
-                       dt_psg, dt_ug, dt_vg, dt_tg, dt_tracers, wg_full, &
-                       p_full(:,:,:,current), p_half(:,:,:,current), z_full(:,:,:,current))
-#endif
 
+if(artificial_damping) then
+  where (tg(:,:,:,previous) < 1.0)
+      tg(:,:,:,previous) = 1.0
+  end where
+  where (tg(:,:,:,previous) > 4500)
+      tg(:,:,:,previous) = 4000
+  end where
+  where (tg(:,:,:,current ) < 1.0)
+      tg(:,:,:,current ) = 1.0
+  end where
+  where (tg(:,:,:,current ) > 4500)
+      tg(:,:,:,current ) = 4000
+  end where
+
+  if(max_dt_tg > 0.0) then
+    where(abs(dt_tg) > max_dt_tg)
+      dt_tg = sign(max_dt_tg, dt_tg)
+    end where
+  else if(max_dt_tg < 0.0) then
+    where(abs(dt_tg) > tg(:,:,:,future) * abs(max_dt_tg))
+      dt_tg = sign(tg(:,:,:,future) * abs(max_dt_tg), dt_tg)
+    end where
+  end if
+end if
+
+if (zero_wind) then
+  ug(:,:,:,previous) = 0.0
+  vg(:,:,:,previous) = 0.0
+  ug(:,:,:,current) = 0.0
+  vg(:,:,:,current) = 0.0
+  ug(:,:,:,future) = 0.0
+  vg(:,:,:,future) = 0.0
+endif
+call spectral_dynamics(Time, psg(:,:,future), ug(:,:,:,future), vg(:,:,:,future), &
+                       tg(:,:,:,future), tracer_attributes, grid_tracers(:,:,:,:,:), future, &
+                       dt_psg, dt_ug, dt_vg, dt_tg, dt_tracers, wg_full, &
+                       p_full(:,:,:,current), p_half(:,:,:,current), z_full(:,:,:,current))
+
+if (zero_wind) then
+  ug(:,:,:,previous) = 0.0
+  vg(:,:,:,previous) = 0.0
+  ug(:,:,:,current) = 0.0
+  vg(:,:,:,current) = 0.0
+  ug(:,:,:,future) = 0.0
+  vg(:,:,:,future) = 0.0
+endif
 if(dry_model) then
   call compute_pressures_and_heights(tg(:,:,:,future), psg(:,:,future), surf_geopotential, &
        z_full(:,:,:,future), z_half(:,:,:,future), p_full(:,:,:,future), p_half(:,:,:,future))
@@ -337,13 +376,8 @@ else
                                      grid_tracers(:,:,:,future,nhum))
 endif
 
-#ifdef COLUMN_MODEL
-call column_diagnostics(Time_next, psg(:,:,future), ug(:,:,:,future), vg(:,:,:,future), &
-tg(:,:,:,future), wg_full, grid_tracers(:,:,:,:,:), future)
-#else
 call spectral_diagnostics(Time_next, psg(:,:,future), ug(:,:,:,future), vg(:,:,:,future), &
                           tg(:,:,:,future), wg_full, grid_tracers(:,:,:,:,:), future)
-#endif
 
 previous = current
 current  = future
@@ -384,11 +418,7 @@ if(idealized_moist_model) then
 else
     call hs_forcing_end
 endif
-#ifdef COLUMN_MODEL
-call column_end(tracer_attributes)
-#else
 call spectral_dynamics_end(tracer_attributes)
-#endif
 deallocate(tracer_attributes)
 
 module_is_initialized = .false.

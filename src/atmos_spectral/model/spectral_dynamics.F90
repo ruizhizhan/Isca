@@ -114,6 +114,7 @@ integer, dimension(4) :: axis_id
 !===============================================================================================
 
 integer, parameter :: num_time_levels = 2
+integer :: minloc_array(3)  ! ruizhi add to output negative temp
 
 logical :: module_is_initialized = .false.
 logical :: dry_model
@@ -123,6 +124,7 @@ type(time_type) :: Time_step, Alarm_time, Alarm_interval ! Used to determine whe
 
 real,    allocatable, dimension(:) :: sin_lat, coriolis
 real,    allocatable, dimension(:) :: pk, bk, dpk, dbk
+real :: min_temp, p_full_at_min ! ruizhi add to output negative temp
 
 complex, allocatable, dimension(:,:,:,:)   :: vors, divs, ts ! last dimension is for time level
 complex, allocatable, dimension(:,:,:  )   :: ln_ps          ! last dimension is for time level
@@ -156,6 +158,8 @@ logical :: do_mass_correction     = .true. , &
            use_implicit           = .true.,  &
            triang_trunc           = .true.,  &
            graceful_shutdown      = .false., &
+           force_tmp              = .false., & ! ruizhi add to modify temperature
+           do_miniseconds         = .false., &
 		   make_symmetric         = .false. !GC/RG Add namelist option to run model as zonally symmetric
 
 
@@ -221,7 +225,9 @@ namelist /spectral_dynamics_nml/ use_virtual_temperature, damping_option, cutoff
                                  raw_filter_coeff,                                                   & !st
                                  graceful_shutdown, json_logging,                                    &
                                  graceful_shutdown,                                                  &
-								 make_symmetric                                                       !GC/RG add make_symmetric option
+								                 make_symmetric, &     !GC/RG add make_symmetric option
+                                 force_tmp, & ! Ruizhi add to force temperature within range
+                                 do_miniseconds ! Ruizhi add to minimize tendency
 
 contains
 
@@ -836,6 +842,10 @@ if(previous == current) then
 else
   delta_t = 2*dt_real/num_steps
 endif
+if (do_miniseconds) then
+  delta_t = delta_t / 1000.0
+  !print *, 'WARNING, minisecond is used, delta_t=', delta_t!, 'input dt_tg', dt_tg
+endif
 if(num_time_levels == 2) then
   future = 3 - current
 else
@@ -885,10 +895,11 @@ dt_vg_tmp = dt_vg_tmp + dt_grid_tmp
 if(t_vert_advect_scheme == SECOND_CENTERED .or.  t_vert_advect_scheme == FOURTH_CENTERED)         time_level=current
 if(t_vert_advect_scheme == VAN_LEER_LINEAR .or.  t_vert_advect_scheme == FINITE_VOLUME_PARABOLIC) time_level=previous
 call vert_advection(delta_t, wg, dp, tg(:,:,:,time_level),  dt_grid_tmp, scheme=t_vert_advect_scheme, form=ADVECTIVE_FORM)
+! print *, 'check dt_tg', dt_tg
 dt_tg_tmp = dt_tg_tmp + dt_grid_tmp
 
 call horizontal_advection(ts(:,:,:,current), ug(:,:,:,current), vg(:,:,:,current), dt_tg_tmp)
-call trans_grid_to_spherical(dt_tg_tmp, dt_ts)
+call trans_grid_to_spherical(dt_tg_tmp, dt_ts) ! dt_tg_tmp is NaN
 
 do k=1,num_levels
   do j = js,je
@@ -936,6 +947,10 @@ call uv_grid_from_vor_div(vors(:,:,:,future), divs(:,:,:,future), ug(:,:,:,futur
 call trans_spherical_to_grid(ts   (:,:,:,future), tg(:,:,:,future))
 call trans_spherical_to_grid(ln_ps(:,:,  future), ln_psg)
 psg(:,:,future) = exp(ln_psg)
+!print *, "after spec dyn: tg f", maxval(tg(:,:,:,future))
+!print *, "after spec dyn: ug f", maxval(ug(:,:,:,future))
+!print *, "after spec dyn: divs f", maxval(divg(:,:,:))
+
 
 if(minval(tg(:,:,:,future)) < valid_range_t(1) .or. maxval(tg(:,:,:,future)) > valid_range_t(2)) then
   pe_is_valid = .false.
@@ -943,9 +958,24 @@ if(minval(tg(:,:,:,future)) < valid_range_t(1) .or. maxval(tg(:,:,:,future)) > v
    if(minval(tg(:,:,:,future)) < valid_range_t(1))then
       extrtmp = minval(tg(:,:,:,future))
       ! RUIZHI: error message
-      print *, '(spectral dynamics): min/max temp = ',minval(tg(:,:,:,future)),maxval(tg(:,:,:,future))
-      call error_mesg('spectral_dynamics','temp out of valid range -- too cold.', FATAL)
+      !print *, '(spectral dynamics): min/max temp = ',minval(tg(:,:,:,future)),maxval(tg(:,:,:,future))
+      min_temp = minval(tg(:,:,:,future))
+      minloc_array = minloc(tg(:,:,:,future))
+      p_full_at_min = p_full(minloc_array(2), minloc_array(1), minloc_array(3))
+      print *, '(spectral dynamics): min temp = ', min_temp, ' at loc:', minloc_array, ' p_full:', p_full_at_min
+      print *, '(spectral dynamics): current temp=',tg(minloc_array(2), minloc_array(1), minloc_array(3),current)
+      print *, '(spectral dynamics): previou temp=',tg(minloc_array(2), minloc_array(1),minloc_array(3),previous)
+      print *, '(spectral dynamics): max temp = ',maxval(tg(:,:,:,future)),'at loc:',maxloc(tg(:,:,:,future))
+      print *, 'shape of tg:', shape(tg(:,:,:,future))
+      if (force_tmp) then
+        where (tg(:,:,:,future) < valid_range_t(1))
+            tg(:,:,:,future) = valid_range_t(1) + 20.0
+        end where
+        print *, 'Force temperature to valid range.'
+      else
+        call error_mesg('spectral_dynamics','temp out of valid range -- too cold.', FATAL)
       ! RUIZHI
+      endif
    else
       extrtmp = maxval(tg(:,:,:,future))
    endif
@@ -1125,7 +1155,7 @@ real   , intent(in   ), dimension(:,:,:  ) :: wg, p_half
 real   , intent(in   )  :: delta_t
 complex, intent(out  ), dimension(ms:me, ns:ne, num_levels, num_tracers) :: part_filt_trs_out
 real, intent(out  ), dimension(is:ie, js:je, num_levels, num_tracers) :: part_filt_tr_out
- 
+
 
 complex, dimension(ms:me, ns:ne, num_levels) :: dt_trs
 real,    dimension(is:ie, js:je, num_levels) :: dp, dt_tmp, tr_future
@@ -1679,7 +1709,7 @@ id_vz = register_diag_field(mod_name, &
 
 id_omega_z = register_diag_field(mod_name, &
        'omega_height',axes_3d_full,     Time, 'dp/dt * geopotential height at full model levels', 'm*Pa/sec')
-			
+
 id_zhalf   = register_diag_field(mod_name, &
       'height_half',  axes_3d_half,  Time, 'geopotential height at half model levels','m')
 

@@ -14,9 +14,11 @@ SUBROUTINE read_control(control, spectrum, do_clouds)
 USE rad_pcf
 USE def_control,  ONLY: StrCtrl, allocate_control
 USE def_spectrum, ONLY: StrSpecData
-USE socrates_config_mod, ONLY: l_planet_grey_surface, inc_h2o, inc_co2, inc_co,      & 
+USE socrates_config_mod, ONLY: l_planet_grey_surface, inc_h2o, inc_co2, inc_co,      &
                                inc_o3, inc_n2o, inc_ch4, inc_o2, inc_so2, inc_cfc11, &
-                               inc_cfc12, inc_cfc113, inc_hcfc22, inc_hfc134a
+                               inc_cfc12, inc_cfc113, inc_hcfc22, inc_hfc134a,       &
+                               inc_n2, inc_hfc125, inc_h2, inc_nh3, inc_h2s,         &
+                               inc_hcl, inc_sio, inc_sio2, inc_mgo
 
 IMPLICIT NONE
 
@@ -62,6 +64,15 @@ case(ip_solar)
   control%l_cfc113         = inc_cfc113
   control%l_hcfc22         = inc_hcfc22
   control%l_hfc134a        = inc_hfc134a
+  control%l_n2             = inc_n2
+  control%l_hfc125         = inc_hfc125
+  control%l_h2             = inc_h2
+  control%l_nh3            = inc_nh3
+  control%l_h2s            = inc_h2s
+  control%l_hcl            = inc_hcl
+  control%l_sio            = inc_sio
+  control%l_sio2           = inc_sio2
+  control%l_mgo            = inc_mgo
   control%i_st_water       = 5
   control%i_cnv_water      = 5
   control%i_st_ice         = 11
@@ -82,6 +93,15 @@ case(ip_infra_red)
   control%l_cfc113         = inc_cfc113
   control%l_hcfc22         = inc_hcfc22
   control%l_hfc134a        = inc_hfc134a
+  control%l_n2             = inc_n2
+  control%l_hfc125         = inc_hfc125
+  control%l_h2             = inc_h2
+  control%l_nh3            = inc_nh3
+  control%l_h2s            = inc_h2s
+  control%l_hcl            = inc_hcl
+  control%l_sio            = inc_sio
+  control%l_sio2           = inc_sio2
+  control%l_mgo            = inc_mgo
   control%i_st_water       = 5
   control%i_cnv_water      = 5
   control%i_st_ice         = 11

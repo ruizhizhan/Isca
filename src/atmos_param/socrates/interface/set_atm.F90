@@ -19,10 +19,12 @@ USE def_spectrum, ONLY: StrSpecData
 USE def_atm,      ONLY: StrAtm, allocate_atm
 USE socrates_config_mod, only: co_mix_ratio, n2o_mix_ratio, ch4_mix_ratio, o2_mix_ratio, &
   so2_mix_ratio, cfc11_mix_ratio, cfc12_mix_ratio, cfc113_mix_ratio, hcfc22_mix_ratio, &
-  hfc134a_mix_ratio, n2_mix_ratio
+  hfc134a_mix_ratio, n2_mix_ratio, hfc125_mix_ratio, &
+  h2_mix_ratio, nh3_mix_ratio, h2s_mix_ratio, hcl_mix_ratio, &
+  sio_mix_ratio, sio2_mix_ratio, mgo_mix_ratio
 USE gas_list_pcf, ONLY: ip_h2o, ip_co2, ip_o3, ip_n2o, ip_ch4, ip_o2, ip_so2,  &
   ip_cfc11, ip_cfc12, ip_cfc113, ip_hcfc22, ip_hfc134a, ip_co, &
-  ip_n2
+  ip_n2, ip_hfc125, ip_h2, ip_nh3, ip_h2s, ip_hcl, ip_sio, ip_sio2, ip_mgo
 
 use soc_constants_mod, only: i_def, r_def
 
@@ -99,7 +101,7 @@ DO i_gas=1, spectrum%gas%n_absorb
         atm%gas_mix_ratio(l, i, i_gas) = co_mix_ratio
       END DO
     END DO
-    
+
   CASE(ip_co2)
     DO i=1, n_layer
       DO l=1, n_profile
@@ -148,49 +150,105 @@ DO i_gas=1, spectrum%gas%n_absorb
         atm%gas_mix_ratio(l, i, i_gas) = o2_mix_ratio
       END DO
     END DO
-    
+
   CASE(ip_so2)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = so2_mix_ratio
       END DO
-    END DO    
+    END DO
 
   CASE(ip_cfc11)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = cfc11_mix_ratio
       END DO
-    END DO   
+    END DO
 
   CASE(ip_cfc12)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = cfc12_mix_ratio
       END DO
-    END DO   
+    END DO
 
   CASE(ip_cfc113)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = cfc113_mix_ratio
       END DO
-    END DO   
+    END DO
 
   CASE(ip_hcfc22)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = hcfc22_mix_ratio
       END DO
-    END DO   
+    END DO
 
   CASE(ip_hfc134a)
     DO i=1, n_layer
       DO l=1, n_profile
         atm%gas_mix_ratio(l, i, i_gas) = hfc134a_mix_ratio
       END DO
-    END DO 
-      
+    END DO
+
+  CASE(ip_hfc125)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = hfc125_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_h2)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = h2_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_nh3)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = nh3_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_h2s)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = h2s_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_hcl)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = hcl_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_sio)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = sio_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_sio2)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = sio2_mix_ratio
+      END DO
+    END DO
+
+  CASE(ip_mgo)
+    DO i=1, n_layer
+      DO l=1, n_profile
+        atm%gas_mix_ratio(l, i, i_gas) = mgo_mix_ratio
+      END DO
+    END DO
+
   CASE DEFAULT
     DO i=1, n_layer
       DO l=1, n_profile

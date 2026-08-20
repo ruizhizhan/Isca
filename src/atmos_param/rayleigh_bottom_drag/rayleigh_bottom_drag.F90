@@ -1,6 +1,6 @@
 module rayleigh_bottom_drag_mod
 
-! Rayleigh drag 
+! Rayleigh drag
 
 use     constants_mod, only: kappa, CP_air, RADIUS
 
@@ -11,13 +11,15 @@ use           fms_mod, only: error_mesg, fatal, file_exist,       &
 
 use  time_manager_mod, only: time_type
 use  diag_manager_mod, only: register_diag_field, send_data
+use surface_boundary_mod, only: surface_boundary_is_gp, &
+                                surface_boundary_apply_rayleigh_heating
 !
   implicit none
-  
-  real, private ::                     & ! 
+
+  real, private ::                     & !
        kf_days             =     1.,   & ! Rayleigh drag timescale
-       kf,                             & ! 
-       day                 = 86400. 
+       kf,                             & !
+       day                 = 86400.
 
   real, public ::                      &
        sigma_b             = 0.85,     & ! extent of frictional `PBL'
@@ -33,11 +35,11 @@ use  diag_manager_mod, only: register_diag_field, send_data
        do_drag_at_surface = .true.
 
   logical ::                           &
-       do_energy_conserv_ray = .true., & 
+       do_energy_conserv_ray = .true., &
              ! convert the energy produced by friction to heat
-       variable_drag        = .false. 
+       variable_drag        = .false.
              ! consider latitudinally varying drag produced by magnetic field
-             
+
   namelist/rayleigh_bottom_drag_nml/ sigma_b, rc, H_lambda,             &
               kf_days, do_energy_conserv_ray, variable_drag,            &
               do_drag_at_surface, sigma_bot, sigma_mid, sigma_top
@@ -56,7 +58,7 @@ use  diag_manager_mod, only: register_diag_field, send_data
 !  integer  id_dissdt
   real :: missing_value = -1.e10
 contains
-  
+
   !-------------------------------------------------------------------------------
 
   subroutine rayleigh_bottom_drag_init(axes, Time)
@@ -94,8 +96,8 @@ contains
       endif
 
       kf = 1./(kf_days * day)
-      
-    
+
+
 10  format(1x,a,1x,f8.2,1x,a)
 20  format(1x,a,1x,e8.2,1x,a)
 
@@ -111,7 +113,7 @@ contains
            missing_value=missing_value)
 
   end subroutine rayleigh_bottom_drag_init
-  
+
   !------------------------------------------------------------------
 
   subroutine compute_rayleigh_bottom_drag( is,       ie,     js,   je,    &
@@ -123,10 +125,10 @@ contains
     type(time_type), intent(in)            ::  Time
     real, intent(in)                       ::  delta_t
     real, intent(in), dimension (:,:)       :: lat
-    
-    real, intent(in), dimension (:,:,:)       :: ug_previous, vg_previous, & 
+
+    real, intent(in), dimension (:,:,:)       :: ug_previous, vg_previous, &
                                         p_half_previous, p_full_previous
-    
+
     real, intent(inout), dimension(:,:,:)   :: dt_ug, dt_vg, dt_tg
     real, intent(out),   dimension(:,:,:)   :: dissipative_heat
 
@@ -135,7 +137,7 @@ contains
       call surface_drag(Time, delta_t, lat, is, js, ug_previous, vg_previous,    &
                      p_half_previous,  p_full_previous, dt_ug, dt_vg,    &
                      dt_tg, dissipative_heat)
-   else 
+   else
       call interior_drag(Time, delta_t, lat, is, js, ug_previous, vg_previous,    &
                      p_half_previous,  p_full_previous, dt_ug, dt_vg,    &
                      dt_tg, dissipative_heat)
@@ -144,8 +146,8 @@ contains
   end subroutine compute_rayleigh_bottom_drag
 
   !---------------------------------------------------------------------
-  
-  subroutine surface_drag(Time, delta_t, lat, is, js, ug, vg, p_half, p_full, & 
+
+  subroutine surface_drag(Time, delta_t, lat, is, js, ug, vg, p_half, p_full, &
                          dt_ug, dt_vg, dt_tg, dissipative_heat )
 
     real,    intent(in)                       :: delta_t
@@ -153,20 +155,26 @@ contains
     integer, intent(in)                       :: is, js
     real,    intent(in),    dimension (:,:,:) :: ug, vg, p_full, p_half
     real,    intent(inout), dimension(:,:,:)  :: dt_ug, dt_vg, dt_tg
-    real,    intent(out),   dimension(:,:,:)  :: dissipative_heat 
+    real,    intent(out),   dimension(:,:,:)  :: dissipative_heat
 
     real,    dimension(size(ug,1),size(ug,2)) :: sigma, sigma_norm, sigma_max
     real, dimension(size(ug,1),size(ug,2),size(ug,3)):: dt_u_temp, dt_v_temp
     real, dimension(size(ug,2))  :: drag_coeff
-    integer :: j, k, num_level 
+    integer :: j, k, num_level
     type(time_type), intent(in)            ::  Time
-    logical :: used
+    logical :: used, calculate_dissipation, add_dissipation_heating
     real :: half_delt, cp_inv
 
 ! ------------------------------------------------------------------------------
    cp_inv = 1.0/CP_air
 
-   if (do_energy_conserv_ray) then
+   calculate_dissipation = do_energy_conserv_ray .or. surface_boundary_is_gp()
+   add_dissipation_heating = do_energy_conserv_ray
+   if (surface_boundary_is_gp()) then
+      add_dissipation_heating = surface_boundary_apply_rayleigh_heating()
+   endif
+
+   if (calculate_dissipation) then
       dt_u_temp = dt_ug
       dt_v_temp = dt_vg
    endif
@@ -199,12 +207,12 @@ contains
        end do
     end do
 
-    if (do_energy_conserv_ray) then
+    if (calculate_dissipation) then
        dt_u_temp = dt_ug - dt_u_temp
        dt_v_temp = dt_vg - dt_v_temp
        dissipative_heat = - cp_inv * ( (ug + 0.5 * delta_t * dt_u_temp)*dt_u_temp   &
                                       +(vg + 0.5 * delta_t * dt_v_temp)*dt_v_temp )
-       dt_tg = dt_tg + dissipative_heat
+       if (add_dissipation_heating) dt_tg = dt_tg + dissipative_heat
     else
        dissipative_heat = 0.0
      endif
@@ -214,14 +222,14 @@ contains
     if(id_udt > 0) used = send_data(id_udt, dt_ug, Time)
     if(id_vdt > 0) used = send_data(id_vdt, dt_vg, Time)
 !    if(id_dissdt > 0) used = send_data(id_dissdt, dissipative_heat, &
-!                                    Time, is, js)    
+!                                    Time, is, js)
 
 
   end subroutine surface_drag
 
  !-----------------------------------------------------------------------
- 
-  subroutine interior_drag(Time, delta_t, lat, is, js, ug, vg, p_half, p_full, & 
+
+  subroutine interior_drag(Time, delta_t, lat, is, js, ug, vg, p_half, p_full, &
                          dt_ug, dt_vg, dt_tg, dissipative_heat )
 
     real,    intent(in)                       :: delta_t
@@ -229,20 +237,26 @@ contains
     integer, intent(in)                       :: is, js
     real,    intent(in),    dimension (:,:,:) :: ug, vg, p_full, p_half
     real,    intent(inout), dimension(:,:,:)  :: dt_ug, dt_vg, dt_tg
-    real,    intent(out),   dimension(:,:,:)  :: dissipative_heat 
+    real,    intent(out),   dimension(:,:,:)  :: dissipative_heat
 
     real,    dimension(size(ug,1),size(ug,2)) :: sigma, sigma_norm, sigma_max
     real, dimension(size(ug,1),size(ug,2),size(ug,3)):: dt_u_temp, dt_v_temp
     real, dimension(size(ug,2))  :: drag_coeff
-    integer :: j, k, num_level 
+    integer :: j, k, num_level
     type(time_type), intent(in)            ::  Time
-    logical :: used
+    logical :: used, calculate_dissipation, add_dissipation_heating
     real :: half_delt, cp_inv
 
 ! ------------------------------------------------------------------------------
    cp_inv = 1.0/CP_air
 
-   if (do_energy_conserv_ray) then
+   calculate_dissipation = do_energy_conserv_ray .or. surface_boundary_is_gp()
+   add_dissipation_heating = do_energy_conserv_ray
+   if (surface_boundary_is_gp()) then
+      add_dissipation_heating = surface_boundary_apply_rayleigh_heating()
+   endif
+
+   if (calculate_dissipation) then
       dt_u_temp = dt_ug
       dt_v_temp = dt_vg
    endif
@@ -271,12 +285,12 @@ contains
        end do
     end do
 
-    if (do_energy_conserv_ray) then
+    if (calculate_dissipation) then
        dt_u_temp = dt_ug - dt_u_temp
        dt_v_temp = dt_vg - dt_v_temp
        dissipative_heat = - cp_inv * ( (ug + 0.5 * delta_t * dt_u_temp)*dt_u_temp   &
                                       +(vg + 0.5 * delta_t * dt_v_temp)*dt_v_temp )
-       dt_tg = dt_tg + dissipative_heat
+       if (add_dissipation_heating) dt_tg = dt_tg + dissipative_heat
     else
        dissipative_heat = 0.0
      endif
@@ -286,7 +300,7 @@ contains
     if(id_udt > 0) used = send_data(id_udt, dt_ug, Time)
     if(id_vdt > 0) used = send_data(id_vdt, dt_vg, Time)
 !    if(id_dissdt > 0) used = send_data(id_dissdt, dissipative_heat, &
-!                                    Time, is, js)    
+!                                    Time, is, js)
 
 
   end subroutine interior_drag

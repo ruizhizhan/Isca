@@ -139,7 +139,7 @@ real(r_def), intent(out) :: heating_rate(n_profile, n_layer)
 !   Heating rate (Ks-1)
 
 REAL(r_def), INTENT(inout), optional :: spectral_olr(:,:)
-!   Spectral OLR
+!   Spectral OLR, or Spectral TOA upward SW
 real(r_def), intent(out), optional :: tot_cloud_cover(n_profile)
 !   Total cloud cover
 

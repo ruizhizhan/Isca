@@ -41,6 +41,7 @@ use             fms_mod, only: error_mesg ! RUIZHI
 use   monin_obukhov_mod, only: mo_drag, mo_profile
 use  sat_vapor_pres_mod, only: escomp, descomp
 use       constants_mod, only: cp_air, hlv, stefan, rdgas, rvgas, grav, vonkarm, dens_h2o
+use surface_boundary_mod, only: surface_boundary_no_phase_changes
 use             mpp_mod, only: input_nml_file
 
 implicit none
@@ -266,12 +267,12 @@ real    :: land_humidity_prefactor  =  1.0    ! Default is that land makes no di
 real    :: land_evap_prefactor  =  1.0    ! Default is that land makes no difference to evaporative fluxes
 
 ! RUIZHI: from Stephen
-logical :: use_actual_surface_temperatures = .true. 
-!Always true, apart from when running a dry model, where you can set this to false so that 
+logical :: use_actual_surface_temperatures = .true.
+!Always true, apart from when running a dry model, where you can set this to false so that
 ! escomp is called with temperatures of 200k always, preventing bad temperature errors.
 
-logical :: use_frierson_mo_drag = .false. 
-!Isca by default uses the full monin-obukhov formulae. 
+logical :: use_frierson_mo_drag = .false.
+!Isca by default uses the full monin-obukhov formulae.
 !When true we switch to using the simplified formulae from 10.1175/JAS3753.1 eq 12-14.
 ! RUIZHI
 
@@ -380,7 +381,7 @@ subroutine surface_flux_1d (                                           &
        dhdt_surf, dedt_surf,  dedq_surf, drdt_surf,          &
        dhdt_atm,  dedq_atm,   dtaudu_atm,dtaudv_atm,         &
        w_atm,     u_star,     b_star,    q_star,             &
-       cd_m,      cd_t,       cd_q,                          & 
+       cd_m,      cd_t,       cd_q,                          &
        ex_del_m, ex_del_h, ex_del_q,                         &
        temp_2m, u_10m, v_10m,                                &
        q_2m, rh_2m
@@ -409,9 +410,11 @@ subroutine surface_flux_1d (                                           &
        e_sat_2m, q_sat_2m
 
   integer :: i, nbad
+  logical :: phase_free
 
 
   if (do_init) call surface_flux_init
+  phase_free = surface_boundary_no_phase_changes()
 
   !---- use local value of surf temp ----
 ! RUIZHI: from Stephen
@@ -433,8 +436,13 @@ endif
 
   t_surf1 = t_surf0 + del_temp
 
-  call escomp ( t_surf0, e_sat  )  ! saturation vapor pressure
-  call escomp ( t_surf1, e_sat1 )  ! perturbed  vapor pressure
+  if (.not. phase_free) then
+    call escomp ( t_surf0, e_sat  )  ! saturation vapor pressure
+    call escomp ( t_surf1, e_sat1 )  ! perturbed  vapor pressure
+  else
+    e_sat = 0.0
+    e_sat1 = 0.0
+  endif
 
 if (.not. use_actual_surface_temperatures) then
   where (avail)
@@ -483,6 +491,16 @@ endif
   elsewhere
       q_surf0 = q_sat    ! everything else assumes saturated sfc humidity
   end where
+  endif
+
+  if (phase_free) then
+    ! Retain atmospheric H2O for virtual-temperature and density effects, but
+    ! impose no humidity jump and therefore no surface phase exchange.
+    q_surf0 = q_atm
+    q_surf = q_atm
+    q_sat = 0.0
+    q_sat1 = 0.0
+    q_star = 0.0
   endif
 
   ! generate information needed by monin_obukhov
@@ -569,21 +587,27 @@ endif
       where (avail) &
            q_2m = q_surf + (q_atm - q_surf) * ex_del_q
 
-      call escomp ( temp_2m, e_sat_2m )
-
-      if(use_mixing_ratio) then
-         ! surface mixing ratio at saturation
-         q_sat_2m   = d622 * e_sat_2m / (p_surf - e_sat_2m)
-      elseif(do_simple) then
-         q_sat_2m   = d622 * e_sat_2m / p_surf
+      if (phase_free) then
+         where (avail)
+            q_2m = q_atm
+            rh_2m = 0.0
+         endwhere
       else
-         ! surface specific humidity at saturation
-         q_sat_2m   = d622 * e_sat_2m / (p_surf - d378*e_sat)
-      endif
+         call escomp ( temp_2m, e_sat_2m )
 
-      ! ------- reference relative humidity -----------
-      where (avail) &
-         rh_2m = q_2m / q_sat_2m
+         if(use_mixing_ratio) then
+            ! surface mixing ratio at saturation
+            q_sat_2m   = d622 * e_sat_2m / (p_surf - e_sat_2m)
+         elseif(do_simple) then
+            q_sat_2m   = d622 * e_sat_2m / p_surf
+         else
+            ! surface specific humidity at saturation
+            q_sat_2m   = d622 * e_sat_2m / (p_surf - d378*e_sat)
+         endif
+
+         ! ------- reference relative humidity -----------
+         where (avail) rh_2m = q_2m / q_sat_2m
+      endif
 
 
   ! override with ocean fluxes from NCAR calculation
@@ -615,7 +639,13 @@ endif
 
 ! Add bucket - if bucket is on evaluate fluxes based on moisture availability.
 ! Note changes to avail statements to allow bucket to be switched on or off
-  if (bucket) then
+  if (phase_free) then
+    flux_q = 0.0
+    dedt_surf = 0.0
+    dedq_surf = 0.0
+    dedq_atm = 0.0
+    depth_change_lh_1d = 0.0
+  else if (bucket) then
 	  where (avail)
 	      ! begin LJJ addition
   		where(land)
@@ -662,7 +692,7 @@ endif
         flux_q    =  rho_drag * land_evap_prefactor * (land_humidity_prefactor*q_surf0 - q_atm) ! flux of water vapor  (Kg/(m**2 s))
         dedq_surf = 0
         dedt_surf =  rho_drag * land_evap_prefactor * (land_humidity_prefactor*q_sat1 - q_sat) *del_temp_inv
-!        dedq_surf = rho_drag 
+!        dedq_surf = rho_drag
 !        dedt_surf = 0
      elsewhere
         flux_q    =  rho_drag * (q_surf0 - q_atm) ! flux of water vapor  (Kg/(m**2 s))
@@ -675,11 +705,20 @@ endif
 
 ! end of Add bucket changes
 
-  where (avail)
+  if (phase_free) then
+     where (avail)
+        q_star = 0.0
+        q_surf = q_atm
+     endwhere
+  else
+     where (avail)
+        q_star = flux_q / (u_star * rho)             ! moisture scale
+        ! ask Chris and Steve K if we still want to keep this for diagnostics
+        q_surf = q_atm + flux_q / (rho*cd_q*w_atm)   ! surface specific humidity
+     endwhere
+  endif
 
-     q_star = flux_q / (u_star * rho)             ! moisture scale
-     ! ask Chris and Steve K if we still want to keep this for diagnostics
-     q_surf = q_atm + flux_q / (rho*cd_q*w_atm)   ! surface specific humidity
+  where (avail)
 
      ! upward long wave radiation
      flux_r    =   stefan*t_surf**4               ! (W/m**2)
@@ -1121,4 +1160,3 @@ end subroutine gp_surface_flux
 
 
 end module surface_flux_mod
-

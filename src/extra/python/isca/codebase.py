@@ -93,7 +93,7 @@ class CodeBase(Logger):
             else:
                 self.link_source_to(directory)
         elif self.code_is_available and self.commit is not None:
-            # problem is that if you try to checkout a specific commit, and it doesn't work, the next time you try it, the above code will only check if code exists, which it will, but it won't be at the correct commit. This will cause problems for e.g. the trip tests. Following code checks if the code that's checked out is the correct commit ID compared to what was asked for, and gives an error if they are different.         
+            # problem is that if you try to checkout a specific commit, and it doesn't work, the next time you try it, the above code will only check if code exists, which it will, but it won't be at the correct commit. This will cause problems for e.g. the trip tests. Following code checks if the code that's checked out is the correct commit ID compared to what was asked for, and gives an error if they are different.
             commit_at_HEAD_of_repo = self.git_commit.split('"')[1]
             commit_desired = self.commit
             if len(commit_desired)==len(commit_at_HEAD_of_repo):
@@ -113,7 +113,7 @@ class CodeBase(Logger):
                 raise NotImplementedError("commit requested %s but commit supplied %s. This happens when you've previously tried to checkout a particular commit, but the commit was not found in the repo supplied. Try removing %s and trying again, making sure to select a repo that contains your desired commit." % (commit_to_compare_1, commit_to_compare_2, self.workdir ))
 
 
-        #TODO 
+        #TODO
 
         self.templates = Environment(loader=FileSystemLoader(self.templatedir))
 
@@ -322,7 +322,7 @@ class SocratesCodeBase(CodeBase):
             if link_correct:
                 socrates_code_in_desired_location=True
             else:
-                socrates_code_in_desired_location=False                
+                socrates_code_in_desired_location=False
                 if os.path.islink(socrates_desired_location):
                     self.log.info('Socrates source code symlink is in correct place, but is to incorrect location. Trying to correct.')
                     os.unlink(socrates_desired_location)
@@ -345,59 +345,6 @@ class SocratesCodeBase(CodeBase):
 
     def __init__(self, *args, **kwargs):
         super(SocratesCodeBase, self).__init__(*args, **kwargs)
-        self.disable_rrtm()
-        self.simlink_to_soc_code()
-
-class SocColumnCodeBase(CodeBase):
-    """Isca without RRTM but with the Met Office radiation scheme, Socrates. THIS VERSION FOR SINGLE COLUMN USE. 
-    """
-    #path_names_file = P(_module_directory, 'templates', 'moist_path_names')
-    name = 'socrates_column'
-    executable_name = 'soc_column_isca.x'
-
-    def column_model(self):
-        self.compile_flags.append('-DCOLUMN_MODEL')
-        self.log.info('USING SINGLE COLUMN MODEL')
-
-    def disable_rrtm(self):
-        # add no compile flag
-        self.compile_flags.append('-DRRTM_NO_COMPILE')
-        self.log.info('RRTM compilation disabled.')
-
-    def simlink_to_soc_code(self):
-        #Make symlink to socrates source code if one doesn't already exist.
-        socrates_desired_location = self.codedir+'/src/atmos_param/socrates/src/trunk'
-
-        #First check if socrates is in correct place already
-        if os.path.exists(socrates_desired_location):
-            link_correct = os.path.exists(socrates_desired_location+'/src/')
-            if link_correct:
-                socrates_code_in_desired_location=True
-            else:
-                socrates_code_in_desired_location=False                
-                if os.path.islink(socrates_desired_location):
-                    self.log.info('Socrates source code symlink is in correct place, but is to incorrect location. Trying to correct.')
-                    os.unlink(socrates_desired_location)
-                else:
-                    self.log.info('Socrates source code is in correct place, but folder structure is wrong. Contents of the folder '+socrates_desired_location+' should include a src folder.')
-        else:
-            socrates_code_in_desired_location=False
-            self.log.info('Socrates source code symlink does not exist. Creating.')
-
-        # If socrates is not in the right place already, then attempt to make symlink to location of code provided by GFDL_SOC
-        if socrates_code_in_desired_location:
-            self.log.info('Socrates source code already in correct place. Continuing.')
-        else:
-            if GFDL_SOC is not None:
-                sh.ln('-s', GFDL_SOC, socrates_desired_location)
-            elif GFDL_SOC is None:
-                error_mesg = 'Socrates code is required for SocratesCodebase, but source code is not provided in location GFDL_SOC='+ str(GFDL_SOC)
-                self.log.error(error_mesg)
-                raise OSError(error_mesg)
-
-    def __init__(self, *args, **kwargs):
-        super(SocColumnCodeBase, self).__init__(*args, **kwargs)
-        self.column_model()
         self.disable_rrtm()
         self.simlink_to_soc_code()
 
@@ -429,27 +376,6 @@ class GreyCodeBase(CodeBase):
         self.disable_rrtm()
         self.disable_soc()
 
-class ColumnCodeBase(CodeBase):
-    """This contains code that will allow one to use all model physics in a single column configuration (i.e. without calling the dynamical core)
-    """
-    #path_names_file = P(_module_directory, 'templates', 'moist_path_names')
-    name = 'column'
-    executable_name = 'column_isca.x'
-
-    def column_model(self):
-        self.compile_flags.append('-DCOLUMN_MODEL')
-        self.log.info('USING SINGLE COLUMN MODEL')
-
-    def disable_soc(self):
-        # add no compile flag
-        self.compile_flags.append('-DSOC_NO_COMPILE')
-        self.log.info('SOCRATES compilations diabled.') 
-
-    def __init__(self, *args, **kwargs):
-        super(ColumnCodeBase, self).__init__(*args, **kwargs)
-        self.column_model()
-        self.disable_soc()
-
 class DryCodeBase(GreyCodeBase):
     """The Held-Suarez model.
 
@@ -464,14 +390,8 @@ class DryCodeBase(GreyCodeBase):
 
 
 
-class ShallowCodeBase(CodeBase):
-    """The Shallow Water Equations.
-    """
-    name = 'shallow'
-    executable_name = 'shallow.x'
-
-class BarotropicCodeBase(CodeBase):
-    """The Barotropic vorticity equations.
-    """
-    name = 'barotropic'
-    executable_name = 'barotropic_isca.x'
+# class ShallowCodeBase(CodeBase):
+#     """The Shallow Water Equations.
+#     """
+#     name = 'shallow'
+#     executable_name = 'shallow.x'

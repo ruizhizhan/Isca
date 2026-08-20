@@ -1,4 +1,4 @@
-import cftime
+from cftime import utime
 from datetime import  datetime
 from cmip_time import FakeDT
 import numpy as np
@@ -8,11 +8,9 @@ __author__='Stephen Thomson'
 
 def day_number_to_datetime_array(time_in, calendar_type, units_in):
 
-    # cdftime = utime(units_in, calendar = calendar_type)
+    cdftime = utime(units_in, calendar = calendar_type)
 
-    # date_out = cdftime.num2date(time_in)
-
-    date_out = cftime.num2date(time_in, units_in, calendar=calendar_type)
+    date_out = cdftime.num2date(time_in)
 
     return date_out
 
@@ -34,7 +32,7 @@ def day_number_to_date(time_in, calendar_type = '360_day', units_in = 'days sinc
 def month_to_season(months_in, avg_or_daily):
 
     seasons=np.zeros(len(months_in))
-    idx_djf=(months_in==1)|(months_in==2)|(months_in==12)    
+    idx_djf=(months_in==1)|(months_in==2)|(months_in==12)
     idx_mam=(months_in==3)|(months_in==4)|(months_in==5)
     idx_jja=(months_in==6)|(months_in==7)|(months_in==8)
     idx_son=(months_in==9)|(months_in==10)|(months_in==11)
@@ -56,13 +54,13 @@ def month_to_two_months(months_in, avg_or_daily):
     idx_ja=(months_in==7)|(months_in==8)
     idx_so=(months_in==9)|(months_in==10)
     idx_nd=(months_in==11)|(months_in==12)
-        
+
     two_months[idx_jf]=0
     two_months[idx_ma]=1
     two_months[idx_mj]=2
     two_months[idx_ja]=3
     two_months[idx_so]=4
-    two_months[idx_nd]=5    
+    two_months[idx_nd]=5
 
     return two_months
 
@@ -70,14 +68,14 @@ def recurring_to_sequential(time_in):
 
     seq_time=np.zeros_like(time_in)
 
-    for time in np.arange(len(seq_time)-1)+1:        
+    for time in np.arange(len(seq_time)-1)+1:
         if time_in[time]!=time_in[time-1]:
             seq_time[time]=seq_time[time-1]+1
         else:
             seq_time[time]=seq_time[time-1]
 
     return seq_time
-        
+
 
 
 if __name__ == "__main__":
@@ -95,8 +93,3 @@ if __name__ == "__main__":
     time = 1772.5
     date_equivalent = day_number_to_date(time)
     print(date_equivalent)
-
-
-
-
-

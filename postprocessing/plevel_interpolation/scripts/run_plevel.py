@@ -1,4 +1,4 @@
-from netCDF4 import Dataset  
+from netCDF4 import Dataset
 from plevel_fn import plevel_call, daily_average, join_files, two_daily_average, monthly_average
 import sys
 import os
@@ -7,18 +7,17 @@ import pdb
 import subprocess
 
 start_time=time.time()
-base_dir='/disca/share/sit204/data_from_isca_cpu/cssp_perturb_exps/anoms/'
-#exp_name_list = ['soc_ga3_files_smooth_topo_fftw_mk1_fresh_compile_long', 'soc_ga3_files_smooth_topo_old_fft_mk2_long']
-exp_name_list = [f'soc_ga3_do_simple_false_cmip_o3_bucket_perturbed_ens_{f}' for f in range(100, 200)]
+base_dir='/scratch/sit204/Data_2013/'
+exp_name_list = ['no_ice_flux_lhe_exps_q_flux_hadgem_anoms_3']
 avg_or_daily_list=['monthly']
-start_file=1
-end_file=1
+start_file=287
+end_file=288
 nfiles=(end_file-start_file)+1
 
 do_extra_averaging=False #If true, then 6hourly data is averaged into daily data using cdo
 group_months_into_one_file=False # If true then monthly data files and daily data files are merged into one big netcdf file each.
 level_set='standard' #Default is the standard levels used previously. ssw_diagnostics are the ones blanca requested for MiMa validation
-mask_below_surface_set=' ' #Default is to mask values that lie below the surface pressure when interpolated. For some applications, e.g. Tom Clemo's / Mark Baldwin's stratosphere index, you want to have values interpolated below ground, i.e. as if the ground wasn't there. To use this option, this value should be set to '-x '. 
+mask_below_surface_set=' ' #Default is to mask values that lie below the surface pressure when interpolated. For some applications, e.g. Tom Clemo's / Mark Baldwin's stratosphere index, you want to have values interpolated below ground, i.e. as if the ground wasn't there. To use this option, this value should be set to '-x '.
 
 
 try:
@@ -39,20 +38,20 @@ if level_set=='standard':
 
     plevs['6hourly']=' -p "1000 10000 25000 50000 85000 92500"'
     plevs['daily']  =' -p "1000 10000 25000 50000 85000 92500"'
-    
+
     var_names['monthly']='-a slp height'
-    var_names['pentad']='-a slp height'    
+    var_names['pentad']='-a slp height'
     var_names['timestep']='-a'
     var_names['6hourly']='ucomp slp height vor t_surf vcomp omega'
     var_names['daily']='ucomp slp height vor t_surf vcomp omega temp'
-    file_suffix='_interp_new_height_temp_not_below_ground'
+    file_suffix='_interp_new_height_temp'
 
 elif level_set=='ssw_diagnostics':
     plevs['6hourly']=' -p "1000 10000"'
     var_names['monthly']='ucomp temp height'
     var_names['6hourly']='ucomp vcomp temp'
     file_suffix='_bl'
-    
+
 elif level_set=='tom_diagnostics':
     var_names['daily']='height temp'
     plevs['daily']=' -p "10 30 100 300 500 700 1000 3000 5000 7000 10000 15000 20000 25000 30000 40000 50000 60000 70000 75000 80000 85000 90000 95000 100000"'
@@ -72,7 +71,7 @@ for exp_name in exp_name_list:
             if n+start_file < 100:
                 number_prefix='00'
             if n+start_file < 10:
-                number_prefix = '000'
+                number_prefix='000'
 
             nc_file_in = base_dir+'/'+exp_name+'/run'+number_prefix+str(n+start_file)+'/atmos_'+avg_or_daily+'.nc'
             nc_file_out = out_dir+'/'+exp_name+'/run'+number_prefix+str(n+start_file)+'/atmos_'+avg_or_daily+file_suffix+'.nc'
@@ -84,7 +83,7 @@ for exp_name in exp_name_list:
                 daily_average(nc_file_out, nc_file_out_daily)
             if do_extra_averaging and avg_or_daily=='pentad':
                 nc_file_out_daily = base_dir+'/'+exp_name+'/run'+str(n+start_file)+'/atmos_monthly'+file_suffix+'.nc'
-                monthly_average(nc_file_out, nc_file_out_daily, adjust_time = True)                
+                monthly_average(nc_file_out, nc_file_out_daily, adjust_time = True)
 #            if do_extra_averaging and avg_or_daily=='6hourly':
 #                nc_file_out_two_daily = base_dir+'/'+exp_name+'/run'+str(n+start_file)+'/atmos_two_daily'+file_suffix+'.nc'
 #                two_daily_average(nc_file_out, nc_file_out_two_daily, avg_or_daily)
@@ -104,6 +103,3 @@ if group_months_into_one_file:
                 join_files(nc_file_string,nc_file_out)
 
 print('execution time', time.time()-start_time)
-
-
-

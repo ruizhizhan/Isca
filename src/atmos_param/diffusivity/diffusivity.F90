@@ -236,7 +236,7 @@ integer :: unit, ierr, io, logunit
   ! initialise from constants
   gcp = grav/cp_air
   d608 = (rvgas-rdgas)/rdgas
-  
+
 !---------- output namelist to log-------------------------------------
 
       if ( mpp_pe() == mpp_root_pe() ) then
@@ -261,7 +261,7 @@ end subroutine diffusivity_end
 !=======================================================================
 
 subroutine diffusivity(t, q, u, v, p_full, p_half, z_full, z_half,  &
-                       u_star, b_star, h, k_m, k_t, ind_lcl, kbot)
+                       u_star, b_star, h, k_m, k_t, kbot)
 
 real,    intent(in),           dimension(:,:,:) :: t, q, u, v
 real,    intent(in),           dimension(:,:,:) :: p_full, p_half
@@ -269,7 +269,6 @@ real,    intent(in),           dimension(:,:,:) :: z_full, z_half
 real,    intent(in),           dimension(:,:)   :: u_star, b_star
 real,    intent(inout),        dimension(:,:,:) :: k_m, k_t
 real,    intent(out),          dimension(:,:)   :: h
-integer, intent(in), optional, dimension(:,:)   :: ind_lcl
 integer, intent(in), optional, dimension(:,:)   :: kbot
 
 real, dimension(size(t,1),size(t,2),size(t,3))  :: svcp,z_full_ag, &
@@ -312,16 +311,9 @@ do k = 1, nlev
 end do
 z_half_ag(:,:,nlev+1) = z_half(:,:,nlev+1) - z_surf(:,:)
 
+
 if(fixed_depth)  then
    h = depth_0
-else if (present(ind_lcl)) then 
-   nlat = size(t,2) 
-   nlon = size(t,1) 
-   do j=1,nlat
-     do i=1,nlon 
-       h(i,j)=z_full_ag(i,j,ind_lcl(i,j))
-     end do 
-   end do
 else
    call pbl_depth(svcp,u,v,z_full_ag,u_star,b_star,h,kbot=kbot)
 end if
@@ -510,8 +502,8 @@ do k = 2, nlev
 
   if(use_pog_bug_fix) then
    ! POG change: avoid possibility of k_m and k_t set to non-zero values above PBL
-   ! due to use of maxval(h_inner) above 
-     where(zm(:,:,k) >= h) 
+   ! due to use of maxval(h_inner) above
+     where(zm(:,:,k) >= h)
        k_m(:,:,k) = 0
        k_t(:,:,k) = 0
      end where
@@ -752,4 +744,3 @@ end subroutine diffusivity_entr
 !=======================================================================
 
 end module diffusivity_mod
-

@@ -186,3 +186,9 @@ shared/topography/gaussian_topog.F90
 shared/topography/topography.F90
 shared/tracer_manager/tracer_manager.F90
 shared/tridiagonal/tridiagonal.F90
+atmos_param/socrates/src/trunk/src/radiance_core/solve_band_random_overlap.F90
+atmos_param/socrates/src/trunk/src/radiance_core/solve_band_random_overlap_resort_rebin.F90
+atmos_param/socrates/src/trunk/src/radiance_core/solve_band_k_eqv_scl.F90
+atmos_param/socrates/src/trunk/src/radiance_core/solve_band_without_gas.F90
+atmos_param/socrates/src/trunk/src/radiance_core/solve_band_ses.F90
+atmos_param/socrates/src/trunk/src/modules_core/realtype_rd.F90

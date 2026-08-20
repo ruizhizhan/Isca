@@ -52,6 +52,7 @@ MODULE socrates_interface_mod
 
   ! Diagnostic IDs, name, and missing value
   INTEGER :: id_soc_spectral_olr
+  INTEGER :: id_soc_spectral_toa_sw
   INTEGER :: id_t_half_out, id_p_half_out, id_p_full_out, id_t_surf_for_soc
 !   INTEGER :: id_soc_surf_spectrum_sw !not implemented yet
   INTEGER :: id_soc_tdt_sw, id_soc_tdt_lw, id_soc_tdt_rad, id_soc_temp_lw
@@ -89,6 +90,7 @@ MODULE socrates_interface_mod
                                                 surf_lw_net_clr_store, surf_sw_down_clr_store
 
   REAL(r_def), allocatable, dimension(:,:,:) :: outputted_soc_spectral_olr, spectral_olr_store, outputted_soc_spectral_olr_clr
+  REAL(r_def), allocatable, dimension(:,:,:) :: outputted_soc_spectral_toa_sw, spectral_toa_sw_store
   REAL(r_def), allocatable, dimension(:)     :: soc_bins_lw, soc_bins_sw
   LOGICAL                                    :: do_clouds = .false.
 
@@ -166,7 +168,6 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
             'tidally_locked and frierson_solar_rad cannot both be true', FATAL)
     endif
 
-
     if (js == 1) then
         if (lw_spectral_filename .eq. 'unset') then
             call error_mesg( 'socrates_init', &
@@ -194,7 +195,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
         endif
         sw_hires_spectral_filename = sw_spectral_filename
     endif
-    
+
     if ((do_cloud_simple) .or. (do_cloud_spookie)) then
       do_clouds = .true.
     endif
@@ -205,6 +206,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
 
     control_sw%spectral_file = sw_spectral_filename
     control_sw_hires%spectral_file = sw_hires_spectral_filename
+    print *, "Debug for spectral file: socrates interface:", lw_spectral_filename, sw_spectral_filename
 
     ! Read in spectral files
     CALL read_spectrum(control_lw%spectral_file,spectrum_lw)
@@ -245,9 +247,14 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     ! Register diagostic fields
     id_soc_spectral_olr = &
         register_diag_field ( soc_mod_name, 'soc_spectral_olr',(/ axes(1:2), id_soc_bins_lw/) , Time, &
-        'socrates substellar LW OLR spectrum', &
+        'socrates LW OLR spectrum', &
         'watts/m2', missing_value=missing_value )
 
+    ! add spectral TOA sw
+    id_soc_spectral_toa_sw = &
+        register_diag_field ( soc_mod_name, 'soc_spectral_toa_sw',(/ axes(1:2), id_soc_bins_lw/) , Time, &
+        'socrates TOA SW upward spectrum', &
+        'watts/m2', missing_value=missing_value )
     !Not implemented yet
 !     id_soc_surf_spectrum_sw = &
 !         register_diag_field ( soc_mod_name, 'soc_surf_spectrum_sw',(/ axes(1:2), id_soc_bins_sw/) , Time, &
@@ -273,7 +280,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
          register_diag_field ( soc_mod_name, 't_surf_for_soc', axes(1:2), Time, &
          'Surface temperature sent to socrates LW', &
          'K', missing_value=missing_value )
-    
+
     id_soc_tdt_lw = &
          register_diag_field ( soc_mod_name, 'soc_tdt_lw', axes(1:3), Time, &
          'socrates Temperature tendency due to LW radiation', &
@@ -421,12 +428,6 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
         call interpolator_init (co2_interp, trim(co2_file_name)//'.nc', lonb, latb, data_out_of_bounds=(/ZERO/))
     endif
 
-      if(do_scm_ozone)then 
-         call error_mesg('socrates_interface', &
-             'Input o3 will be read in exactly as specified in input (i.e. no plevel interpolation will be performed). Ensure it is specified correctly in namelist. ONLY FOR USE WITH SINGLE COLUMN MODEL.', &
-             WARNING)
-      endif
-
     if (mod((size(lonb,1)-1)*(size(latb,1)-1), chunk_size) .ne. 0) then
         call error_mesg( 'socrates_init', &
             'chunk_size must equally divide number of points per processor, which it currently does not.', FATAL)
@@ -438,11 +439,12 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     n_soc_bands_sw = spectrum_sw%dim%nd_band
     n_soc_bands_sw_hires = spectrum_sw_hires%dim%nd_band
 
-
     if (socrates_hires_mode .eqv. .True.) then
         allocate(outputted_soc_spectral_olr(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_lw_hires))
+        allocate(outputted_soc_spectral_toa_sw(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_sw_hires))
     else
         allocate(outputted_soc_spectral_olr(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_lw ))
+        allocate(outputted_soc_spectral_toa_sw(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_sw ))
     endif
 
     if(store_intermediate_rad) then
@@ -550,6 +552,13 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
                 allocate(spectral_olr_store(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_lw ))
             endif
         endif
+        if (id_soc_spectral_toa_sw > 0) then
+            if (socrates_hires_mode .eqv. .True.) then
+                allocate(spectral_toa_sw_store(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_sw_hires))
+            else
+                allocate(spectral_toa_sw_store(size(lonb,1)-1, size(latb,2)-1, n_soc_bands_sw ))
+            endif
+        endif
 
     endif
 
@@ -594,6 +603,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
        do_cloud_simple, do_cloud_spookie,                            &
        !optionals
        output_soc_spectral_olr, output_flux_direct,                  &
+       output_soc_spectral_toa_sw,                                   &
        output_flux_direct_clr, t_half_level_out, tot_cloud_cover )
 
     use realtype_rd
@@ -647,6 +657,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     real(r_def), intent(out), optional :: output_flux_direct(:,:,:)
     real(r_def), intent(out), optional :: output_flux_direct_clr(:,:,:)
     real(r_def), intent(out), optional :: output_soc_spectral_olr(:,:,:)
+    real(r_def), intent(out), optional :: output_soc_spectral_toa_sw(:,:,:)
     real(r_def), intent(out), optional :: t_half_level_out(size(fms_temp,1),size(fms_temp,2),size(fms_temp,3)+1)
     real(r_def), intent(out), optional :: tot_cloud_cover(:,:)
 
@@ -654,6 +665,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     INTEGER, PARAMETER :: out_unit=20
     CHARACTER(len=200) :: file_name
     REAL :: soc_spectral_olr(n_profile, size(outputted_soc_spectral_olr,3))
+    REAL :: soc_spectral_toa_sw(n_profile, size(outputted_soc_spectral_toa_sw,3))
 
     ! Arrays to send to Socrates
     real(r_def), dimension(n_profile, n_layer) :: input_p, input_t, input_mixing_ratio, &
@@ -699,7 +711,6 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     sj = size(fms_temp,2)
     sk = size(fms_temp,3)
 
-
     !Set input T, p, p_level, and mixing ratio profiles
     input_t = reshape(fms_temp(:,:,:),(/si*sj,sk /))
     input_p = reshape(fms_p_full(:,:,:),(/si*sj,sk /))
@@ -709,10 +720,12 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     input_reff_rad = reshape(fms_reff_rad(:,:,:),(/si*sj,sk /))
     input_mmr_cl_rad = reshape(fms_mmr_cl_rad(:,:,:),(/si*sj,sk/))
 
-    if (account_for_effect_of_water .eqv. .true.) then
-        input_mixing_ratio = reshape(fms_spec_hum(:,:,:) / (1. - fms_spec_hum(:,:,:)),(/si*sj,sk /)) !Mass mixing ratio = q / (1-q)
-    else
+    if (account_for_effect_of_water .eqv. .false.) then
         input_mixing_ratio = 0.0
+    elseif (use_constant_h2o_mmr .eqv. .true.) then
+        input_mixing_ratio = h2o_mix_ratio
+    else
+        input_mixing_ratio = reshape(fms_spec_hum(:,:,:) / (1. - fms_spec_hum(:,:,:)),(/si*sj,sk /)) !Mass mixing ratio = q / (1-q)
     endif
 
     if (account_for_effect_of_ozone .eqv. .true.) then
@@ -747,7 +760,6 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
             input_t_level(:,n_layer) = input_t(:,n_layer) + (input_t(:,n_layer)-input_t(:,n_layer-1)) * ((input_p_level(:,n_layer)-input_p(:,n_layer))/(input_p(:,n_layer)-input_p(:,n_layer-1)))
 
 !              input_t_level(:,0) = input_t(:,1) - (input_t_level(:,1) - input_t(:,1))
-
             input_t_level(:,0) = input_t(:,1) + (input_t(:,2)-input_t(:,1)) * ((input_p_level(:,0)-input_p(:,1))/(input_p(:,2)-input_p(:,1)))
 
         END DO
@@ -770,7 +782,7 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
 
     ! Zero heating rate
     soc_heating_rate = 0.0
-    
+
     if (do_cloud_simple .or. do_cloud_spookie) then
       do_clouds = .true.
     endif
@@ -803,10 +815,8 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
     ! Do calculation
     CALL read_control(control_calc, spectrum_calc, do_clouds)
 
-
     n_chunk_loop = (si*sj)/chunk_size
     n_profile_chunk = n_profile / n_chunk_loop
-
 
     DO i_chunk=1,n_chunk_loop
 
@@ -843,9 +853,8 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
             soc_flux_down_clr(idx_chunk_start:idx_chunk_end,:),                          &
             soc_flux_up_clr(idx_chunk_start:idx_chunk_end,:),                            &
             soc_heating_rate(idx_chunk_start:idx_chunk_end,:),                           &
-            soc_spectral_olr(idx_chunk_start:idx_chunk_end,:),                           &
-            soc_tot_cloud_cover(idx_chunk_start:idx_chunk_end))
-
+            spectral_olr = soc_spectral_olr(idx_chunk_start:idx_chunk_end,:),            &
+            tot_cloud_cover = soc_tot_cloud_cover(idx_chunk_start:idx_chunk_end))
         else
         CALL socrates_calc(Time_diag, control_calc, spectrum_calc,                       &
             n_profile_chunk, n_layer, input_n_cloud_layer, input_n_aer_mode,             &
@@ -875,7 +884,8 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
             soc_flux_direct_clr(idx_chunk_start:idx_chunk_end,:),                        &
             soc_flux_down_clr(idx_chunk_start:idx_chunk_end,:),                          &
             soc_flux_up_clr(idx_chunk_start:idx_chunk_end,:),                            &
-            soc_heating_rate(idx_chunk_start:idx_chunk_end,:))
+            soc_heating_rate(idx_chunk_start:idx_chunk_end,:),                           &
+            spectral_olr = soc_spectral_toa_sw(idx_chunk_start:idx_chunk_end,:))
         endif
 
     ENDDO
@@ -903,8 +913,9 @@ SUBROUTINE socrates_init(is, ie, js, je, num_levels, axes, Time, lat, lonb, latb
 
     if (soc_lw_mode .eqv. .TRUE.) then
         output_soc_spectral_olr(:,:,:) = reshape(soc_spectral_olr(:,:),(/si,sj,int(n_soc_bands_lw,i_def) /))
+    else
+        output_soc_spectral_toa_sw(:,:,:) = reshape(soc_spectral_toa_sw(:,:),(/si,sj,int(n_soc_bands_sw,i_def) /))
     endif
-
 
   end subroutine socrates_interface
 
@@ -1066,6 +1077,10 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
             if (id_soc_spectral_olr > 0) then
                 outputted_soc_spectral_olr = spectral_olr_store
             endif
+
+            if (id_soc_spectral_toa_sw > 0) then
+                outputted_soc_spectral_toa_sw = spectral_toa_sw_store
+            endif
         else
             output_heating_rate_sw = 0.
             output_heating_rate_lw = 0.
@@ -1094,8 +1109,16 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
             ozone_in = 0.
             co2_in = 0.
             outputted_soc_spectral_olr = 0.
+            outputted_soc_spectral_toa_sw = 0.
         endif
-
+        if (maxval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw)))>1500) then
+            print *, '(run socrates): max heating rate = '
+            print *, maxval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw))), ','
+            print *, minval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw)))
+        endif
+        if (maxval(abs(temp_tend))>1500) then
+            print *, '(run socrates) original temp_tend=',maxval(temp_tend),',',minval(temp_tend)
+        endif
         temp_tend(:,:,:) = temp_tend(:,:,:) + real(output_heating_rate_sw)+real(output_heating_rate_lw)
         output_heating_rate_total = output_heating_rate_sw +output_heating_rate_lw
 
@@ -1193,6 +1216,9 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
         if(id_soc_spectral_olr > 0) then
             used = send_data ( id_soc_spectral_olr, outputted_soc_spectral_olr, Time_diag)
         endif
+        if(id_soc_spectral_toa_sw > 0) then
+            used = send_data ( id_soc_spectral_toa_sw, outputted_soc_spectral_toa_sw, Time_diag)
+        endif
         ! Diagnostics sent
 
         return !not time yet
@@ -1252,34 +1278,17 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
 
     ozone_in = 0.0
 
-    !get ozone 
-     if(do_read_ozone)then
-       call interpolator( o3_interp, Time_diag, p_half_in, ozone_in, trim(ozone_field_name))
-     endif 
-     if(do_scm_ozone)then ! Allows for option to specify ozone vertical profile in namelist for SCM. 
-       if(do_read_ozone)then 
-          call error_mesg('socrates_interface', 'Cannot set do_scm_ozone and do_read_ozone = .true.', FATAL)
-       endif 
-       if((size(temp_in,1)>1).or.(size(temp_in,2)>1))then 
-          call error_mesg('socrates_interface', 'Cannot set do_scm_ozone if simulating more than one column, use do_read_ozone instead', FATAL)
-       endif 
-      if(scm_ozone(size(temp_in,3)).eq.-1)then 
-          call error_mesg('socrates_interface', 'Input o3 must be specified on model pressure levels but not enough levels specified', FATAL)
-      endif 
-      if(scm_ozone(size(temp_in,3)+1).ne.-1)then 
-          call error_mesg('socrates_interface', 'Input o3 must be specified on model pressure levels but too many levels specified', FATAL)
-      endif 
-      ozone_in(1,1,:) = scm_ozone(1:size(temp_in,3))
-           !PUT THIS WARNING SOMEWHERE ELSE 
-     endif
-     if (do_read_ozone .or. do_scm_ozone) then
-       if (input_o3_file_is_mmr.eqv..false.) then
-
-           ozone_in = ozone_in * wtmozone / (1000. * gas_constant / rdgas ) !Socrates expects all abundances to be mass mixing ratio. So if input file is volume mixing ratio, it must be converted to mass mixing ratio using the molar masses of dry air and ozone
-           ! Molar mass of dry air calculated from gas_constant / rdgas, and converted into g/mol from kg/mol by multiplying by 1000. This conversion is necessary because wtmozone is in g/mol.
-           
-       endif 
-     endif
+    !get ozone
+    if(do_read_ozone)then
+        call interpolator( o3_interp, Time_diag, p_half_in, ozone_in, trim(ozone_field_name))
+        if (input_o3_file_is_mmr .eqv. .false.) then
+            ozone_in = ozone_in * wtmozone / (1000. * gas_constant / rdgas )
+            ! Socrates expects all abundances to be mass mixing ratio. So if input file is volume mixing ratio,
+            ! it must be converted to mass mixing ratio using the molar masses of dry air and ozone
+            ! Molar mass of dry air calculated from gas_constant / rdgas, and converted into g/mol
+            ! from kg/mol by multiplying by 1000. This conversion is necessary because wtmozone is in g/mol.
+        endif
+    endif
 
     if (input_co2_mmr .eqv. .false.) then
         co2_in = co2_ppmv * 1.e-6 * wtmco2 / (1000. * gas_constant / rdgas )
@@ -1348,7 +1357,12 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
         t_half_level_out = t_half_out,                                     &
         tot_cloud_cover = tot_cloud_cover )
 
-    tg_tmp_soc = tg_tmp_soc + output_heating_rate_lw*delta_t !Output heating rate in K/s, so is a temperature tendency
+    if (do_miniseconds) then
+        tg_tmp_soc = tg_tmp_soc + output_heating_rate_lw*delta_t*0.001
+    else
+        tg_tmp_soc = tg_tmp_soc + output_heating_rate_lw*delta_t
+        !Output heating rate in K/s, so is a temperature tendency
+    endif
     surf_lw_down(:,:) = REAL(output_soc_flux_lw_down(:,:, n_layer+1))
     surf_lw_net(:,:) = REAL(output_soc_flux_lw_up(:,:,n_layer+1) - output_soc_flux_lw_down(:,:, n_layer+1))
     olr(:,:) = REAL(output_soc_flux_lw_up(:,:,1))
@@ -1360,6 +1374,9 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
     surf_lw_down_clr(:,:) = REAL(output_soc_flux_lw_down_clr(:,:, n_layer+1))
     surf_lw_net_clr(:,:) = REAL(output_soc_flux_lw_up_clr(:,:,n_layer+1) - output_soc_flux_lw_down_clr(:,:, n_layer+1))
 
+    if (maxval(abs(temp_tend))>1500) then
+        print *, '(run socrates) original temp_tend=',maxval(temp_tend),',',minval(temp_tend)
+    endif
     temp_tend(:,:,:) = temp_tend(:,:,:) + real(output_heating_rate_lw)
 
     ! SW calculation
@@ -1371,9 +1388,16 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
         n_profile, n_layer, cld_frac_soc, reff_rad_soc, mmr_cl_rad_soc,     &
         output_heating_rate_sw, output_soc_flux_sw_down, output_soc_flux_sw_up, &
         output_soc_flux_sw_down_clr, output_soc_flux_sw_up_clr,             &
-        do_cloud_simple, do_cloud_spookie)
+        do_cloud_simple, do_cloud_spookie, &
+        ! optional output
+        output_soc_spectral_toa_sw = outputted_soc_spectral_toa_sw)
 
-    tg_tmp_soc = tg_tmp_soc + output_heating_rate_sw*delta_t !Output heating rate in K/s, so is a temperature tendency
+    if (do_miniseconds) then
+        tg_tmp_soc = tg_tmp_soc + output_heating_rate_sw*delta_t*0.001
+    else
+        tg_tmp_soc = tg_tmp_soc + output_heating_rate_sw*delta_t
+        !Output heating rate in K/s, so is a temperature tendency
+    endif
     net_surf_sw_down(:,:) = REAL(output_soc_flux_sw_down(:,:, n_layer+1)-output_soc_flux_sw_up(:,:,n_layer+1) )
     surf_sw_down(:,:) = REAL(output_soc_flux_sw_down(:,:, n_layer+1))
     toa_sw(:,:) = REAL(output_soc_flux_sw_down(:,:,1)-output_soc_flux_sw_up(:,:,1))
@@ -1389,8 +1413,16 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
     surf_sw_down_clr(:,:) = REAL(output_soc_flux_sw_down_clr(:,:, n_layer+1))
 
     temp_tend(:,:,:) = temp_tend(:,:,:) + real(output_heating_rate_sw)
+    if (maxval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw)))>1500) then
+        print *, '(run socrates): max heating rate = '
+        print *, maxval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw))), ','
+        print *, minval(abs(real(output_heating_rate_sw)+real(output_heating_rate_lw)))
+        print *, 'tg_tmp_soc', maxval(tg_tmp_soc),',',minval(tg_tmp_soc)
+    endif
     output_heating_rate_total = output_heating_rate_lw + output_heating_rate_sw
-
+    if (maxval(abs(temp_tend))>1500) then
+        print *, '(run socrates): output heating rate = ',maxval(temp_tend),minval(temp_tend)
+    endif
     if(store_intermediate_rad)then
         ! required for calculation
         tdt_soc_lw_store = output_heating_rate_lw
@@ -1491,6 +1523,9 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
             spectral_olr_store = outputted_soc_spectral_olr
         endif
 
+        if (id_soc_spectral_toa_sw > 0) then
+            spectral_toa_sw_store = outputted_soc_spectral_toa_sw
+        endif
     endif
 
     ! Send diagnostics
@@ -1593,6 +1628,9 @@ subroutine run_socrates(Time, Time_diag, rad_lat, rad_lon, temp_in, q_in, t_surf
     endif
     if(id_soc_spectral_olr > 0) then
         used = send_data ( id_soc_spectral_olr, outputted_soc_spectral_olr, Time_diag)
+    endif
+    if(id_soc_spectral_toa_sw > 0) then
+        used = send_data ( id_soc_spectral_toa_sw, outputted_soc_spectral_toa_sw, Time_diag)
     endif
     if(id_soc_tot_cloud_cover > 0) then
         used = send_data ( id_soc_tot_cloud_cover, tot_cloud_cover*1e2, Time_diag)
